@@ -5326,48 +5326,52 @@ input:focus, textarea:focus { outline: none; }
   }
 
   // 打开抽屉时把画布压缩到左半屏，两边同时可见、可操作
-  // 视图动画：平滑过渡到目标缩放与位置
+  // 视图动画：目标随画布实时尺寸计算，镜头与面板宽度同步推进
   var animId = 0;
   function stopAnim() { cancelAnimationFrame(animId); animId = 0; }
-  function animateTo(tx, ty, s, dur) {
+  function animateCam(getTarget, dur) {
     stopAnim();
     var from = { tx: view.tx, ty: view.ty, s: view.s };
     var t0 = performance.now();
-    dur = dur || 420;
+    dur = dur || 460;
     function step(t) {
       var p = Math.min(1, (t - t0) / dur);
       var e = 1 - Math.pow(1 - p, 3);
-      view.tx = from.tx + (tx - from.tx) * e;
-      view.ty = from.ty + (ty - from.ty) * e;
-      view.s = from.s + (s - from.s) * e;
+      var g = getTarget();
+      view.tx = from.tx + (g.tx - from.tx) * e;
+      view.ty = from.ty + (g.ty - from.ty) * e;
+      view.s = from.s + (g.s - from.s) * e;
       applyView();
       if (p < 1) { animId = requestAnimationFrame(step); } else { animId = 0; }
     }
     animId = requestAnimationFrame(step);
   }
 
-  // 把某个环节放大并居中到左侧画布（上下、左右都居中）
-  function focusNode(el) {
-    if (!el) return;
-    var cw = canvas.clientWidth, ch = canvas.clientHeight;
-    if (!cw || !ch) return;
+  // 某个环节在给定画布尺寸下的目标视图（居中 + 放大）
+  function focusTarget(el, cw, ch) {
     // .node 以 left/top 为几何中心（transform: translate(-50%,-50%)）
     var cx = parseFloat(el.style.left) || 0;
     var cy = parseFloat(el.style.top) || 0;
     var s = 1.25;
-    animateTo(cw / 2 - cx * s, ch / 2 - cy * s, s, 420);
+    return { tx: cw / 2 - cx * s, ty: ch / 2 - cy * s, s: s };
   }
+
+  var PANEL_DUR = 360;
 
   function setSplit(on, focusEl) {
     if (!host) return;
-    host.style.transition = 'width .36s cubic-bezier(.22,1,.36,1)';
+    clearTimeout(setSplit._cam);
+    host.style.transition = 'width ' + PANEL_DUR + 'ms cubic-bezier(.22,1,.36,1)';
     host.style.width = (on && window.innerWidth > 760) ? '50%' : '100%';
-    clearTimeout(setSplit._t);
-    setSplit._t = setTimeout(function () {
-      host.style.transition = '';
-      if (on && focusEl) focusNode(focusEl);
-      else fitView(true);
-    }, 400);
+    // 镜头几乎同时启动（80ms），目标逐帧按当前画布尺寸计算，
+    // 这样面板展开/收起与镜头推拉是一条连续运动，没有停顿感
+    setSplit._cam = setTimeout(function () {
+      animateCam(function () {
+        var cw = canvas.clientWidth, ch = canvas.clientHeight;
+        if (!cw || !ch) return { tx: view.tx, ty: view.ty, s: view.s };
+        return (on && focusEl) ? focusTarget(focusEl, cw, ch) : computeFit(cw, ch);
+      }, PANEL_DUR + 120);
+    }, 80);
   }
 
   function showDetail(focusEl) {
@@ -5383,7 +5387,7 @@ input:focus, textarea:focus { outline: none; }
   function hideDetail() {
     if (!detailView || detailView.hidden) return;
     detailView.classList.remove('open');
-    // 收起时平滑回到全局视图
+    // 收起：面板回弹与镜头拉回全程同步
     setSplit(false);
     setTimeout(function () {
       detailView.hidden = true;
@@ -5592,9 +5596,8 @@ input:focus, textarea:focus { outline: none; }
     world.style.transform = 'translate(' + view.tx + 'px,' + view.ty + 'px) scale(' + view.s + ')';
   }
 
-  function fitView(animate) {
-    var cw = canvas.clientWidth, ch = canvas.clientHeight;
-    if (!cw || !ch) return;
+  // 给定画布尺寸时，全局视图的目标缩放与位移
+  function computeFit(cw, ch) {
     var phase = currentPhase();
     var minX = TITLE.x - 160, maxX = TITLE.x + 160;
     var minY = TITLE.y - 40, maxY = TITLE.y + 60;
@@ -5607,14 +5610,22 @@ input:focus, textarea:focus { outline: none; }
     minX -= 90; maxX += 90; minY -= 90; maxY += 90;
     var w = maxX - minX, h = maxY - minY;
     var s = Math.min(cw / w, ch / h) * 0.95;
-    var tx = (cw - w * s) / 2 - minX * s;
-    var ty = (ch - h * s) / 2 - minY * s;
+    return { s: s, tx: (cw - w * s) / 2 - minX * s, ty: (ch - h * s) / 2 - minY * s };
+  }
+
+  function fitView(animate) {
+    var cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if (!cw || !ch) return;
+    var t = computeFit(cw, ch);
     if (animate) {
-      animateTo(tx, ty, s, 420);
+      animateCam(function () {
+        var w = canvas.clientWidth, h = canvas.clientHeight;
+        return (w && h) ? computeFit(w, h) : t;
+      }, PANEL_DUR + 120);
     } else {
-      view.s = s;
-      view.tx = tx;
-      view.ty = ty;
+      view.s = t.s;
+      view.tx = t.tx;
+      view.ty = t.ty;
       applyView();
     }
   }
