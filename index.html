@@ -3528,7 +3528,7 @@ input:focus, textarea:focus { outline: none; }
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(520px, 92vw);
+  width: 50vw;
   z-index: 45;
   display: flex;
   flex-direction: column;
@@ -3542,16 +3542,6 @@ input:focus, textarea:focus { outline: none; }
 #detailView[hidden] { display: none; }
 #detailView:not([hidden]) { animation: none; }
 #detailView.open { transform: translateX(0); }
-.detail-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 44;
-  background: rgba(0, 0, 0, .45);
-  opacity: 0;
-  transition: opacity .3s ease;
-}
-.detail-backdrop.open { opacity: 1; }
-.detail-backdrop[hidden] { display: none; }
 
 .detail-main {
   flex: 1 1 auto;
@@ -3804,8 +3794,7 @@ input:focus, textarea:focus { outline: none; }
     </footer>
   </div>
 
-  <!-- ============ 详情视图（右侧滑入抽屉） ============ -->
-  <div class="detail-backdrop" id="detailBackdrop" hidden></div>
+  <!-- ============ 详情视图（右侧滑入抽屉，画布压缩到左半屏） ============ -->
   <div class="view" id="detailView" hidden>
     <header class="topbar">
       <button class="top-btn" id="backOverviewBtn" type="button">← 返回总览</button>
@@ -5307,26 +5296,34 @@ input:focus, textarea:focus { outline: none; }
     requestAnimationFrame(function () { fitView(); });
   }
 
+  // 打开抽屉时把画布压缩到左半屏，两边同时可见、可操作
+  function setSplit(on) {
+    if (!host) return;
+    host.style.transition = 'width .36s cubic-bezier(.22,1,.36,1)';
+    host.style.width = (on && window.innerWidth > 760) ? '50%' : '100%';
+    clearTimeout(setSplit._t);
+    setSplit._t = setTimeout(function () {
+      host.style.transition = '';
+      fitView();
+    }, 400);
+  }
+
   function showDetail() {
-    var bd = $('detailBackdrop');
     overviewView.hidden = false;
     detailView.hidden = false;
-    if (bd) bd.hidden = false;
+    setSplit(true);
     // 下一帧再加 open，保证从右侧滑入的过渡生效
     requestAnimationFrame(function () {
       detailView.classList.add('open');
-      if (bd) bd.classList.add('open');
     });
   }
 
   function hideDetail() {
     if (!detailView || detailView.hidden) return;
     detailView.classList.remove('open');
-    var bd = $('detailBackdrop');
-    if (bd) bd.classList.remove('open');
+    setSplit(false);
     setTimeout(function () {
       detailView.hidden = true;
-      if (bd) bd.hidden = true;
     }, 380);
   }
 
@@ -5770,17 +5767,26 @@ input:focus, textarea:focus { outline: none; }
 
   $('saveDetailBtn').addEventListener('click', function () { saveDetail(); renderDetail(); renderCanvas(); });
 
-  // 点击遮罩 / 按 Esc 关闭抽屉（关闭前先保存）
-  $('detailBackdrop').addEventListener('click', function () {
-    if (detailView.hidden) return;
-    saveDetail();
-    showOverview();
-  });
+  // 按 Esc 关闭抽屉（关闭前先保存）
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && !detailView.hidden) {
       saveDetail();
       showOverview();
     }
+  });
+
+  // 窗口尺寸变化时，保持左右分屏比例
+  window.addEventListener('resize', function () {
+    if (!detailView.hidden) setSplit(true);
+  });
+
+  // 切换到其他页签时自动收起抽屉并保存
+  document.querySelectorAll('.seg-btn[data-ws-tab]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      if (btn.getAttribute('data-ws-tab') === 'storyboard' || detailView.hidden) return;
+      saveDetail();
+      hideDetail();
+    });
   });
 
   $('addItemBtn').addEventListener('click', function () {
