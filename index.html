@@ -3229,6 +3229,7 @@
   --glass-border: rgba(255,255,255,.08);
   --highlight: rgba(255,255,255,.14);
   --shadow: 0 12px 40px rgba(0,0,0,.45);
+  --danger: #FF453A;
   --card-shadow: 0 8px 32px rgba(0,0,0,.4);
   --card-hover-shadow: 0 14px 40px rgba(0,0,0,.5);
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', sans-serif;
@@ -3251,6 +3252,7 @@
   --glass: rgba(255,255,255,.86);
   --glass-border: rgba(0,0,0,.07);
   --highlight: rgba(255,255,255,.9);
+  --danger: #D70015;
   --shadow: 0 8px 32px rgba(0,0,0,.10);
   --card-shadow: 0 2px 10px rgba(0,0,0,.06);
   --card-hover-shadow: 0 10px 28px rgba(0,0,0,.12);
@@ -3521,6 +3523,58 @@ input:focus, textarea:focus { outline: none; }
   color: var(--text);
   background: var(--accent-soft);
 }
+/* 「＋」旁的删除：删掉整个环节 */
+.node-del {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 13px;
+  line-height: 1;
+  opacity: .55;
+  transition: opacity .15s ease, border-color .15s ease, color .15s ease, background .15s ease;
+}
+.node:hover .node-del { opacity: 1; }
+.node-del:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: transparent;
+}
+/* 子任务右侧删除 */
+.node-item .ni-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.item-del {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1;
+  opacity: .45;
+  cursor: pointer;
+  transition: opacity .15s ease, color .15s ease;
+}
+.node-item:hover .item-del { opacity: 1; }
+.item-del:hover { color: var(--danger); }
 .node-items { display: flex; flex-direction: column; gap: 4px; }
 .node-item {
   display: flex;
@@ -5415,12 +5469,16 @@ input:focus, textarea:focus { outline: none; }
       el.style.top = node.y + 'px';
       el.dataset.nodeId = node.id;
       var itemsHtml = node.items.map(function (it) {
-        return '<div class="node-item" data-item-id="' + it.id + '">' + esc(it.title) + '</div>';
+        return '<div class="node-item" data-item-id="' + it.id + '">' +
+          '<span class="ni-title">' + esc(it.title) + '</span>' +
+          '<button class="item-del" type="button" aria-label="删除子任务" title="删除子任务">×</button>' +
+          '</div>';
       }).join('');
       el.innerHTML =
         '<div class="node-card">' +
         '<div class="node-head"><span class="node-num">' + ('0' + (i + 1)).slice(-2) + '</span><span class="node-title">' + esc(node.title) + '</span>' +
-        '<button class="node-add" type="button" aria-label="添加子任务" title="添加子任务">＋</button></div>' +
+        '<button class="node-add" type="button" aria-label="添加子任务" title="添加子任务">＋</button>' +
+        '<button class="node-del" type="button" aria-label="删除该环节" title="删除该环节">×</button></div>' +
         '<div class="node-items">' + itemsHtml + '</div>' +
         '</div>';
       var addBtn = el.querySelector('.node-add');
@@ -5439,6 +5497,35 @@ input:focus, textarea:focus { outline: none; }
           openItemDetail(node, item);
         });
       }
+      var delBtn = el.querySelector('.node-del');
+      if (delBtn) {
+        delBtn.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+        delBtn.addEventListener('touchstart', function (e) { e.stopPropagation(); }, { passive: true });
+        delBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          e.preventDefault();
+          pushHistory();
+          var idx = phase.nodes.indexOf(node);
+          if (idx > -1) phase.nodes.splice(idx, 1);
+          save();
+          if (detailCtx && detailCtx.node === node) hideDetail();
+          renderCanvas();
+        });
+      }
+      el.querySelectorAll('.item-del').forEach(function (btn) {
+        btn.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+        btn.addEventListener('touchstart', function (e) { e.stopPropagation(); }, { passive: true });
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          e.preventDefault();
+          var itemId = btn.parentNode.getAttribute('data-item-id');
+          pushHistory();
+          node.items = node.items.filter(function (it) { return it.id !== itemId; });
+          save();
+          if (detailCtx && detailCtx.item && detailCtx.item.id === itemId) hideDetail();
+          renderCanvas();
+        });
+      });
       world.appendChild(el);
     });
 
