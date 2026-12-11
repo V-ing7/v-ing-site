@@ -5185,6 +5185,16 @@ input:focus, textarea:focus { outline: none; }
   }
 
   // ============ 数据 ============
+  // 数字转中文（1-99），期数统一用中文数字：第一期 / 第二期 / 第三期……
+  function cnNum(n) {
+    var d = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    if (!(n > 0)) return String(n);
+    if (n < 10) return d[n];
+    if (n < 20) return '十' + (n % 10 ? d[n % 10] : '');
+    if (n < 100) return d[Math.floor(n / 10)] + '十' + (n % 10 ? d[n % 10] : '');
+    return String(n);
+  }
+
   function defaultPhase(name) {
     return {
       id: uid(),
@@ -5214,7 +5224,16 @@ input:focus, textarea:focus { outline: none; }
       var raw = localStorage.getItem(DB_KEY);
       if (raw) {
         var d = JSON.parse(raw);
-        if (d && d.phases && d.phases.length) return d;
+        if (d && d.phases && d.phases.length) {
+          // 兼容旧数据：把「第3期」这类阿拉伯数字的期数统一为「第三期」
+          var changed = false;
+          d.phases.forEach(function (p) {
+            var m = /^第(\d+)期$/.exec(p.name || '');
+            if (m) { p.name = '第' + cnNum(parseInt(m[1], 10)) + '期'; changed = true; }
+          });
+          if (changed) { try { localStorage.setItem(DB_KEY, JSON.stringify(d)); } catch (e) {} }
+          return d;
+        }
       }
     } catch (e) {}
     return defaultDB();
@@ -5299,7 +5318,7 @@ input:focus, textarea:focus { outline: none; }
     addBtn.className = 'new-phase-btn';
     addBtn.textContent = '＋ 新建一期';
     addBtn.addEventListener('click', function () {
-      var p = defaultPhase('第' + (db.phases.length + 1) + '期');
+      var p = defaultPhase('第' + cnNum(db.phases.length + 1) + '期');
       db.phases.push(p);
       currentPhaseId = p.id;
       clearHistory();
@@ -5894,7 +5913,7 @@ input:focus, textarea:focus { outline: none; }
     var r = parseAiJson(raw);
     if (r.error) { showMsg(r.error, 'error'); return; }
     var d = r.data;
-    var name = '第' + (db.phases.length + 1) + '期';
+    var name = '第' + cnNum(db.phases.length + 1) + '期';
     var phase = {
       id: uid(),
       name: name,
