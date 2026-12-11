@@ -3548,54 +3548,50 @@ input:focus, textarea:focus { outline: none; }
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 0;
+  padding: 20px 22px 28px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
 }
-.detail-left {
-  flex: 0 0 auto;
-  min-width: 0;
+
+/* 统一的区块：标签 + 内容 */
+.detail-block { margin-top: 22px; }
+.detail-block-head {
   display: flex;
-  flex-direction: column;
-  padding: 18px 20px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
 }
-.detail-right {
-  flex: 1 0 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 18px 20px;
-  border-left: none;
-  border-top: 1px solid var(--border);
-  background: var(--surface-2);
+.detail-block-head .detail-label { margin: 0; }
+
+.detail-label {
+  display: block;
+  margin: 0 0 10px;
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .06em;
 }
 
 .detail-title-input {
   width: 100%;
-  padding: 4px 2px;
+  padding: 2px 0 10px;
   border: none;
-  border-bottom: 2px solid transparent;
+  border-bottom: 1px solid var(--border);
   background: transparent;
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 700;
   line-height: 1.3;
 }
 .detail-title-input:focus { border-bottom-color: var(--accent); }
 
-.detail-label {
-  display: block;
-  margin: 18px 0 8px;
-  color: var(--text-muted);
-  font-size: 13px;
-  font-weight: 600;
-}
 .detail-note {
   width: 100%;
-  min-height: 160px;
+  min-height: 150px;
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--surface);
+  background: rgba(255, 255, 255, .04);
   font-size: 14px;
   line-height: 1.7;
   resize: vertical;
@@ -3604,38 +3600,26 @@ input:focus, textarea:focus { outline: none; }
 
 .hint-box {
   padding: 12px 14px;
+  border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--accent-soft);
-  color: var(--text);
+  background: rgba(255, 255, 255, .04);
+  color: var(--text-muted);
   font-size: 13px;
   line-height: 1.6;
 }
-.hint-box .hint-label {
-  display: block;
-  margin-bottom: 4px;
-  color: var(--accent);
-  font-weight: 700;
-  font-size: 12px;
-}
-
-.subtitle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 18px 0 8px;
-}
-.subtitle-row .detail-label { margin: 0; }
 
 .add-item-btn {
-  height: 32px;
-  padding: 0 14px;
+  height: 30px;
+  padding: 0 13px;
   border-radius: 999px;
-  border: 1px solid var(--accent);
-  color: var(--accent);
-  font-size: 13px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
   cursor: pointer;
+  transition: border-color .15s ease, color .15s ease;
 }
-.add-item-btn:hover { background: var(--accent-soft); }
+.add-item-btn:hover { border-color: var(--accent); color: var(--text); }
 
 .item-list { display: flex; flex-direction: column; gap: 8px; }
 .item-row {
@@ -3644,7 +3628,7 @@ input:focus, textarea:focus { outline: none; }
   gap: 10px;
   padding: 12px 14px;
   border-radius: 12px;
-  background: var(--surface);
+  background: rgba(255, 255, 255, .04);
   border: 1px solid var(--border);
   cursor: pointer;
   transition: border-color .12s ease;
@@ -3765,9 +3749,6 @@ input:focus, textarea:focus { outline: none; }
 
 @media (max-width: 760px) {
   #detailView { width: 100vw; }
-  .detail-main { flex-direction: column; overflow-y: auto; }
-  .detail-right { border-left: none; border-top: 1px solid var(--border); }
-  .detail-left, .detail-right { overflow-y: visible; }
 }
 </style>
 
@@ -3803,22 +3784,22 @@ input:focus, textarea:focus { outline: none; }
       <button class="top-btn primary" id="saveDetailBtn" type="button">保存</button>
     </header>
     <div class="detail-main">
-      <div class="detail-left">
-        <input class="detail-title-input" id="detailTitle" type="text" placeholder="节点标题">
-        <label class="detail-label">备注</label>
+      <input class="detail-title-input" id="detailTitle" type="text" placeholder="节点标题">
+      <section class="detail-block">
+        <label class="detail-label" for="detailNote">备注</label>
         <textarea class="detail-note" id="detailNote" placeholder="在这里填写备注…"></textarea>
-      </div>
-      <div class="detail-right">
-        <div class="hint-box">
-          <span class="hint-label">创作提示</span>
-          <span id="detailHint"></span>
-        </div>
-        <div class="subtitle-row">
+      </section>
+      <section class="detail-block">
+        <label class="detail-label">创作提示</label>
+        <div class="hint-box"><span id="detailHint"></span></div>
+      </section>
+      <section class="detail-block">
+        <div class="detail-block-head">
           <label class="detail-label">子任务</label>
           <button class="add-item-btn" id="addItemBtn" type="button">＋ 添加子任务</button>
         </div>
         <div class="item-list" id="itemList"></div>
-      </div>
+      </section>
     </div>
   </div>
 
