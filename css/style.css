@@ -242,6 +242,36 @@ body.ws-locked .blob{
   color:var(--text-primary);
 }
 .nav-logo:hover .logo-mark{transform:rotate(-8deg) scale(1.05)}
+
+/* ---------- Logo Long-Press → Workspace (2026-12-11) ---------- */
+/* 工作台入口已隐藏，改为长按顶部 logo 进入：按压时缩小 logo、放大图标，
+   并在图标周围显示一圈金色旋转进度环（约 0.8s 一圈 = 触发阈值）。 */
+.nav-logo{
+  position:relative;
+  -webkit-user-select:none;
+  user-select:none;
+  -webkit-touch-callout:none;
+}
+.nav-logo .logo-mark{ position:relative; }
+.nav-logo .logo-svg{
+  -webkit-user-drag:none;
+  pointer-events:none;
+}
+.nav-logo.logo-pressing{ transform:scale(.94); }
+.nav-logo.logo-pressing .logo-mark{ transform:scale(1.18); }
+.nav-logo.logo-pressing .logo-mark::after{
+  content:'';
+  position:absolute;
+  top:-7px;left:-7px;right:-7px;bottom:-7px;
+  border-radius:50%;
+  border:2px solid var(--accent);
+  border-top-color:transparent;
+  animation:logo-spin .8s linear infinite;
+  pointer-events:none;
+}
+@keyframes logo-spin{
+  to{ transform:rotate(360deg); }
+}
 .logo-dot{color:var(--accent)}
 .logo-text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-weight:700;white-space:nowrap}
 .nav-links{
