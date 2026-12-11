@@ -1400,6 +1400,11 @@
   document.querySelectorAll('[data-nav]').forEach(function(el){
     el.addEventListener('click',function(e){
       e.preventDefault();
+      // Long-press on the logo enters the workspace; swallow the
+      // synthesized click so it doesn't also bounce back to home.
+      if(el.classList.contains('nav-logo') && _logoLongPressed){
+        return;
+      }
       var target=el.getAttribute('data-nav');
       switchView(target);
       // Close mobile menu
@@ -1407,6 +1412,62 @@
       menuToggle.classList.remove('active');
     });
   });
+
+  /* ---------- Logo Long-Press → Workspace ---------- */
+  // 工作台入口已从导航隐藏，改为「长按顶部 logo」进入。
+  // 已解锁会话：长按直接进入；未解锁：进入 workspace 视图后由现有密码锁拦截。
+  var LOGO_LONG_PRESS_MS = 800;
+  var _logoPressTimer = null;
+  var _logoLongPressed = false;
+  var _logoPressStartX = 0;
+  var _logoPressStartY = 0;
+  var navLogo = document.querySelector('.nav-logo');
+
+  function _clearLogoPress(){
+    if(_logoPressTimer){ clearTimeout(_logoPressTimer); _logoPressTimer = null; }
+    if(navLogo) navLogo.classList.remove('logo-pressing');
+  }
+  function _onLogoPressStart(e){
+    if(e.button !== undefined && e.button !== 0) return;
+    _logoLongPressed = false;
+    var p = (e.touches && e.touches[0]) || e;
+    _logoPressStartX = p.clientX;
+    _logoPressStartY = p.clientY;
+    if(navLogo) navLogo.classList.add('logo-pressing');
+    if(_logoPressTimer) clearTimeout(_logoPressTimer);
+    _logoPressTimer = setTimeout(function(){
+      _logoLongPressed = true;
+      _clearLogoPress();
+      if(navigator.vibrate) navigator.vibrate(15);
+      switchView('workspace');
+    }, LOGO_LONG_PRESS_MS);
+  }
+  function _onLogoPressMove(e){
+    if(!_logoPressTimer) return;
+    var p = (e.touches && e.touches[0]) || e;
+    if(Math.abs(p.clientX - _logoPressStartX) > 10 || Math.abs(p.clientY - _logoPressStartY) > 10){
+      _clearLogoPress();
+    }
+  }
+  function _onLogoPressEnd(){
+    _clearLogoPress();
+    if(_logoLongPressed){
+      setTimeout(function(){ _logoLongPressed = false; }, 50);
+    }
+  }
+
+  if(navLogo){
+    navLogo.addEventListener('mousedown', _onLogoPressStart);
+    navLogo.addEventListener('touchstart', _onLogoPressStart, { passive: true });
+    navLogo.addEventListener('mousemove', _onLogoPressMove);
+    navLogo.addEventListener('touchmove', _onLogoPressMove, { passive: true });
+    navLogo.addEventListener('mouseup', _onLogoPressEnd);
+    navLogo.addEventListener('touchend', _onLogoPressEnd);
+    navLogo.addEventListener('touchcancel', _onLogoPressEnd);
+    navLogo.addEventListener('mouseleave', _onLogoPressEnd);
+    // Prevent the browser context menu / long-press image save on the logo
+    navLogo.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+  }
 
   // Every visit starts from the home view. Only an explicit #hash deep link
   // (shared URL / hand-typed anchor) takes you straight to another view.
