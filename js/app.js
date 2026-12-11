@@ -1416,6 +1416,7 @@
   /* ---------- Logo Long-Press → Workspace ---------- */
   // 工作台入口已从导航隐藏，改为「长按顶部 logo」进入。
   // 已解锁会话：长按直接进入；未解锁：进入 workspace 视图后由现有密码锁拦截。
+  // 长按期间无任何视觉反馈，仅在触发时给一次轻微震动（移动端）。
   var LOGO_LONG_PRESS_MS = 800;
   var _logoPressTimer = null;
   var _logoLongPressed = false;
@@ -1425,7 +1426,6 @@
 
   function _clearLogoPress(){
     if(_logoPressTimer){ clearTimeout(_logoPressTimer); _logoPressTimer = null; }
-    if(navLogo) navLogo.classList.remove('logo-pressing');
   }
   function _onLogoPressStart(e){
     if(e.button !== undefined && e.button !== 0) return;
@@ -1433,7 +1433,6 @@
     var p = (e.touches && e.touches[0]) || e;
     _logoPressStartX = p.clientX;
     _logoPressStartY = p.clientY;
-    if(navLogo) navLogo.classList.add('logo-pressing');
     if(_logoPressTimer) clearTimeout(_logoPressTimer);
     _logoPressTimer = setTimeout(function(){
       _logoLongPressed = true;
