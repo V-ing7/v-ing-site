@@ -3580,14 +3580,6 @@ input:focus, textarea:focus { outline: none; }
 
 /* 统一的区块：标签 + 内容 */
 .detail-block { margin-top: 22px; }
-.detail-block-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-.detail-block-head .detail-label { margin: 0; }
 
 .detail-label {
   display: block;
@@ -3612,7 +3604,7 @@ input:focus, textarea:focus { outline: none; }
 
 .detail-note {
   width: 100%;
-  min-height: 150px;
+  min-height: 240px;
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -3622,45 +3614,6 @@ input:focus, textarea:focus { outline: none; }
   resize: vertical;
 }
 .detail-note:focus { border-color: var(--accent); }
-
-.hint-box {
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.add-item-btn {
-  height: 30px;
-  padding: 0 13px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  cursor: pointer;
-  transition: border-color .15s ease, color .15s ease;
-}
-.add-item-btn:hover { border-color: var(--accent); color: var(--text); }
-
-.item-list { display: flex; flex-direction: column; gap: 8px; }
-.item-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  cursor: pointer;
-  transition: border-color .12s ease;
-}
-.item-row:hover { border-color: var(--accent); }
-.item-row .item-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; }
-.item-row .item-arrow { color: var(--text-faint); }
 
 /* ============ 弹窗 ============ */
 .modal-mask {
@@ -3813,17 +3766,6 @@ input:focus, textarea:focus { outline: none; }
       <section class="detail-block">
         <label class="detail-label" for="detailNote">备注</label>
         <textarea class="detail-note" id="detailNote" placeholder="在这里填写备注…"></textarea>
-      </section>
-      <section class="detail-block">
-        <label class="detail-label">创作提示</label>
-        <div class="hint-box"><span id="detailHint"></span></div>
-      </section>
-      <section class="detail-block">
-        <div class="detail-block-head">
-          <label class="detail-label">子任务</label>
-          <button class="add-item-btn" id="addItemBtn" type="button">＋ 添加子任务</button>
-        </div>
-        <div class="item-list" id="itemList"></div>
       </section>
     </div>
   </div>
@@ -5688,57 +5630,26 @@ input:focus, textarea:focus { outline: none; }
   function renderDetail() {
     var phase = currentPhase();
     $('detailPhaseName').textContent = phase.name;
-    var title, note, hint, items, canAddItems;
+    var title, note;
 
     if (detailCtx.type === 'hub') {
       title = phase.centerTitle;
       note = '';
-      hint = '这是整期项目的中心主题，可在标题处修改项目名。';
-      items = [];
-      canAddItems = false;
     } else if (detailCtx.type === 'node') {
-      var node = detailCtx.node;
-      var meta = SECTION_META.find(function (m) { return m.title === node.title; });
-      title = node.title;
-      note = node.note;
-      hint = meta ? meta.hint : '填写该环节的要点。';
-      items = node.items;
-      canAddItems = true;
+      title = detailCtx.node.title;
+      note = detailCtx.node.note;
     } else {
-      var it = detailCtx.item;
-      title = it.title;
-      note = it.note;
-      hint = '这是子任务，填写具体执行细节。';
-      items = [];
-      canAddItems = false;
+      title = detailCtx.item.title;
+      note = detailCtx.item.note;
     }
 
     $('detailTitle').value = title;
     $('detailNote').value = note;
-    $('detailHint').textContent = hint;
+    $('detailTitle').disabled = false;
 
     // 返回上级按钮（子任务详情）
     var backBtn = $('backOverviewBtn');
-    if (detailCtx.type === 'item') {
-      backBtn.textContent = '← 返回上级';
-    } else {
-      backBtn.textContent = '← 返回总览';
-    }
-
-    var list = $('itemList');
-    list.innerHTML = '';
-    $('addItemBtn').style.display = canAddItems ? '' : 'none';
-    $('detailTitle').disabled = false;
-
-    items.forEach(function (it) {
-      var row = document.createElement('div');
-      row.className = 'item-row';
-      row.innerHTML = '<span class="item-title">' + esc(it.title) + '</span><span class="item-arrow">›</span>';
-      row.addEventListener('click', function () {
-        if (detailCtx.type === 'node') openItemDetail(detailCtx.node, it);
-      });
-      list.appendChild(row);
-    });
+    backBtn.textContent = detailCtx.type === 'item' ? '← 返回上级' : '← 返回总览';
   }
 
   function saveDetail() {
@@ -5793,16 +5704,6 @@ input:focus, textarea:focus { outline: none; }
       saveDetail();
       hideDetail();
     });
-  });
-
-  $('addItemBtn').addEventListener('click', function () {
-    if (!detailCtx || detailCtx.type !== 'node') return;
-    var item = { id: uid(), title: '新子任务', note: '' };
-    detailCtx.node.items.push(item);
-    save();
-    renderDetail();
-    // 自动进入新子任务
-    openItemDetail(detailCtx.node, item);
   });
 
   $('addBranchBtn').addEventListener('click', function () {
