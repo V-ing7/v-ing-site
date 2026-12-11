@@ -3497,6 +3497,30 @@ input:focus, textarea:focus { outline: none; }
   font-weight: 600;
   line-height: 1.3;
 }
+/* 右上角「＋」：给该环节新增子任务 */
+.node-add {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 13px;
+  line-height: 1;
+  opacity: .55;
+  transition: opacity .15s ease, border-color .15s ease, color .15s ease, background .15s ease;
+}
+.node:hover .node-add { opacity: 1; }
+.node-add:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--accent-soft);
+}
 .node-items { display: flex; flex-direction: column; gap: 4px; }
 .node-item {
   display: flex;
@@ -5395,9 +5419,26 @@ input:focus, textarea:focus { outline: none; }
       }).join('');
       el.innerHTML =
         '<div class="node-card">' +
-        '<div class="node-head"><span class="node-num">' + ('0' + (i + 1)).slice(-2) + '</span><span class="node-title">' + esc(node.title) + '</span></div>' +
+        '<div class="node-head"><span class="node-num">' + ('0' + (i + 1)).slice(-2) + '</span><span class="node-title">' + esc(node.title) + '</span>' +
+        '<button class="node-add" type="button" aria-label="添加子任务" title="添加子任务">＋</button></div>' +
         '<div class="node-items">' + itemsHtml + '</div>' +
         '</div>';
+      var addBtn = el.querySelector('.node-add');
+      if (addBtn) {
+        // 阻止卡片拖拽/点击打开抽屉，只执行新增子任务
+        addBtn.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+        addBtn.addEventListener('touchstart', function (e) { e.stopPropagation(); }, { passive: true });
+        addBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          e.preventDefault();
+          pushHistory();
+          var item = { id: uid(), title: '新子任务', note: '' };
+          node.items.push(item);
+          save();
+          renderCanvas();
+          openItemDetail(node, item);
+        });
+      }
       world.appendChild(el);
     });
 
