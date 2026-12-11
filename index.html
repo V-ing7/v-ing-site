@@ -3522,33 +3522,62 @@ input:focus, textarea:focus { outline: none; }
 }
 .bar-btn.ghost:disabled { opacity: .4; cursor: default; }
 
-/* ============ 详情页 ============ */
+/* ============ 详情页（右侧滑入抽屉） ============ */
+#detailView {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(520px, 92vw);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  box-shadow: -30px 0 70px rgba(0, 0, 0, .5);
+  transform: translateX(100%);
+  transition: transform .36s cubic-bezier(.22, 1, .36, 1);
+  will-change: transform;
+}
+#detailView[hidden] { display: none; }
+#detailView:not([hidden]) { animation: none; }
+#detailView.open { transform: translateX(0); }
+.detail-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: rgba(0, 0, 0, .45);
+  opacity: 0;
+  transition: opacity .3s ease;
+}
+.detail-backdrop.open { opacity: 1; }
+.detail-backdrop[hidden] { display: none; }
+
 .detail-main {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
+  flex-direction: column;
   gap: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .detail-left {
-  flex: 1 1 58%;
+  flex: 0 0 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 20px 24px;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+  padding: 18px 20px;
 }
 .detail-right {
-  flex: 1 1 42%;
+  flex: 1 0 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 20px 24px;
-  border-left: 1px solid var(--border);
+  padding: 18px 20px;
+  border-left: none;
+  border-top: 1px solid var(--border);
   background: var(--surface-2);
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
 }
 
 .detail-title-input {
@@ -3745,6 +3774,7 @@ input:focus, textarea:focus { outline: none; }
 .outline-item .oi-title { flex: 1; font-size: 14px; }
 
 @media (max-width: 760px) {
+  #detailView { width: 100vw; }
   .detail-main { flex-direction: column; overflow-y: auto; }
   .detail-right { border-left: none; border-top: 1px solid var(--border); }
   .detail-left, .detail-right { overflow-y: visible; }
@@ -3774,7 +3804,8 @@ input:focus, textarea:focus { outline: none; }
     </footer>
   </div>
 
-  <!-- ============ 详情视图 ============ -->
+  <!-- ============ 详情视图（右侧滑入抽屉） ============ -->
+  <div class="detail-backdrop" id="detailBackdrop" hidden></div>
   <div class="view" id="detailView" hidden>
     <header class="topbar">
       <button class="top-btn" id="backOverviewBtn" type="button">← 返回总览</button>
@@ -5269,7 +5300,7 @@ input:focus, textarea:focus { outline: none; }
 
   // ============ 视图切换 ============
   function showOverview() {
-    detailView.hidden = true;
+    hideDetail();
     overviewView.hidden = false;
     renderPhaseTabs();
     renderCanvas();
@@ -5277,8 +5308,26 @@ input:focus, textarea:focus { outline: none; }
   }
 
   function showDetail() {
-    overviewView.hidden = true;
+    var bd = $('detailBackdrop');
+    overviewView.hidden = false;
     detailView.hidden = false;
+    if (bd) bd.hidden = false;
+    // 下一帧再加 open，保证从右侧滑入的过渡生效
+    requestAnimationFrame(function () {
+      detailView.classList.add('open');
+      if (bd) bd.classList.add('open');
+    });
+  }
+
+  function hideDetail() {
+    if (!detailView || detailView.hidden) return;
+    detailView.classList.remove('open');
+    var bd = $('detailBackdrop');
+    if (bd) bd.classList.remove('open');
+    setTimeout(function () {
+      detailView.hidden = true;
+      if (bd) bd.hidden = true;
+    }, 380);
   }
 
   // ============ 期数标签 ============
@@ -5371,7 +5420,7 @@ input:focus, textarea:focus { outline: none; }
       '<span class="pt-sub">点击编辑</span>';
     title.style.left = TITLE.x + 'px';
     title.style.top = TITLE.y + 'px';
-    title.addEventListener('dblclick', function () { openNodeDetail(null); });
+    title.addEventListener('click', function () { openNodeDetail(null); });
     world.appendChild(title);
 
     // 阶段标签
@@ -5404,16 +5453,6 @@ input:focus, textarea:focus { outline: none; }
         '<div class="node-head"><span class="node-num">' + ('0' + (i + 1)).slice(-2) + '</span><span class="node-title">' + esc(node.title) + '</span></div>' +
         '<div class="node-items">' + itemsHtml + '</div>' +
         '</div>';
-      el.addEventListener('dblclick', function (e) {
-        var itemEl = e.target.closest('.node-item');
-        if (itemEl) {
-          var itemId = itemEl.dataset.itemId;
-          var item = node.items.find(function (it) { return it.id === itemId; });
-          if (item) openItemDetail(node, item);
-        } else {
-          openNodeDetail(node);
-        }
-      });
       world.appendChild(el);
     });
 
@@ -5481,7 +5520,7 @@ input:focus, textarea:focus { outline: none; }
       var nodeId = nodeEl.dataset.nodeId;
       var node = currentPhase().nodes.find(function (n) { return n.id === nodeId; });
       pushHistory();
-      dragState = { type: 'node', node: node, el: nodeEl, startX: e.clientX, startY: e.clientY, origX: node.x, origY: node.y };
+      dragState = { type: 'node', node: node, el: nodeEl, startX: e.clientX, startY: e.clientY, origX: node.x, origY: node.y, tapTarget: e.target };
     } else if (titleEl) {
       dragState = null;
     } else {
@@ -5507,13 +5546,29 @@ input:focus, textarea:focus { outline: none; }
     }
   });
 
-  window.addEventListener('mouseup', function () {
+  // 单击（未拖动）节点/条目 → 打开右侧编辑抽屉
+  function openFromTap(target) {
+    if (!target || !target.closest) return;
+    var nodeEl = target.closest('.node');
+    if (!nodeEl) return;
+    var node = currentPhase().nodes.find(function (n) { return n.id === nodeEl.dataset.nodeId; });
+    if (!node) return;
+    var itemEl = target.closest('.node-item');
+    if (itemEl) {
+      var item = node.items.find(function (it) { return it.id === itemEl.dataset.itemId; });
+      if (item) { openItemDetail(node, item); return; }
+    }
+    openNodeDetail(node);
+  }
+
+  window.addEventListener('mouseup', function (e) {
     if (dragState && dragState.type === 'node') {
       if (moved) {
         save();
       } else {
         undoStack.pop();
         updateUndoBtn();
+        openFromTap(dragState.tapTarget || e.target);
       }
     }
     dragState = null;
@@ -5559,7 +5614,7 @@ input:focus, textarea:focus { outline: none; }
         var nodeId = nodeEl.dataset.nodeId;
         var node = currentPhase().nodes.find(function (n) { return n.id === nodeId; });
         pushHistory();
-        dragState = { type: 'node', node: node, el: nodeEl, startX: t.clientX, startY: t.clientY, origX: node.x, origY: node.y };
+        dragState = { type: 'node', node: node, el: nodeEl, startX: t.clientX, startY: t.clientY, origX: node.x, origY: node.y, tapTarget: t.target };
       } else if (!titleEl) {
         dragState = { type: 'pan', startX: t.clientX, startY: t.clientY, origTx: view.tx, origTy: view.ty };
       } else {
@@ -5606,7 +5661,7 @@ input:focus, textarea:focus { outline: none; }
   canvas.addEventListener('touchend', function () {
     if (dragState && dragState.type === 'node') {
       if (moved) save();
-      else { undoStack.pop(); updateUndoBtn(); }
+      else { undoStack.pop(); updateUndoBtn(); openFromTap(dragState.tapTarget); }
     }
     dragState = null;
     pinch = null;
@@ -5713,7 +5768,20 @@ input:focus, textarea:focus { outline: none; }
     }
   });
 
-  $('saveDetailBtn').addEventListener('click', function () { saveDetail(); renderDetail(); });
+  $('saveDetailBtn').addEventListener('click', function () { saveDetail(); renderDetail(); renderCanvas(); });
+
+  // 点击遮罩 / 按 Esc 关闭抽屉（关闭前先保存）
+  $('detailBackdrop').addEventListener('click', function () {
+    if (detailView.hidden) return;
+    saveDetail();
+    showOverview();
+  });
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !detailView.hidden) {
+      saveDetail();
+      showOverview();
+    }
+  });
 
   $('addItemBtn').addEventListener('click', function () {
     if (!detailCtx || detailCtx.type !== 'node') return;
