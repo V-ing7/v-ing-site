@@ -5316,29 +5316,64 @@ input:focus, textarea:focus { outline: none; }
 
   // ============ 视图切换 ============
   function showOverview() {
+    var closing = !detailView.hidden;
     hideDetail();
     overviewView.hidden = false;
     renderPhaseTabs();
     renderCanvas();
-    requestAnimationFrame(function () { fitView(); });
+    // 抽屉收起时交给 setSplit 在宽度恢复后平滑回到全局，避免先跳一下
+    if (!closing) requestAnimationFrame(function () { fitView(); });
   }
 
   // 打开抽屉时把画布压缩到左半屏，两边同时可见、可操作
-  function setSplit(on) {
+  // 视图动画：平滑过渡到目标缩放与位置
+  var animId = 0;
+  function stopAnim() { cancelAnimationFrame(animId); animId = 0; }
+  function animateTo(tx, ty, s, dur) {
+    stopAnim();
+    var from = { tx: view.tx, ty: view.ty, s: view.s };
+    var t0 = performance.now();
+    dur = dur || 420;
+    function step(t) {
+      var p = Math.min(1, (t - t0) / dur);
+      var e = 1 - Math.pow(1 - p, 3);
+      view.tx = from.tx + (tx - from.tx) * e;
+      view.ty = from.ty + (ty - from.ty) * e;
+      view.s = from.s + (s - from.s) * e;
+      applyView();
+      if (p < 1) { animId = requestAnimationFrame(step); } else { animId = 0; }
+    }
+    animId = requestAnimationFrame(step);
+  }
+
+  // 把某个环节放大并居中到左侧画布（上下、左右都居中）
+  function focusNode(el) {
+    if (!el) return;
+    var cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if (!cw || !ch) return;
+    // .node 以 left/top 为几何中心（transform: translate(-50%,-50%)）
+    var cx = parseFloat(el.style.left) || 0;
+    var cy = parseFloat(el.style.top) || 0;
+    var s = 1.25;
+    animateTo(cw / 2 - cx * s, ch / 2 - cy * s, s, 420);
+  }
+
+  function setSplit(on, focusEl) {
     if (!host) return;
     host.style.transition = 'width .36s cubic-bezier(.22,1,.36,1)';
     host.style.width = (on && window.innerWidth > 760) ? '50%' : '100%';
     clearTimeout(setSplit._t);
     setSplit._t = setTimeout(function () {
       host.style.transition = '';
-      fitView();
+      if (on && focusEl) focusNode(focusEl);
+      else fitView(true);
     }, 400);
   }
 
-  function showDetail() {
+  function showDetail(focusEl) {
     overviewView.hidden = false;
     detailView.hidden = false;
-    setSplit(true);
+    setSplit(true, focusEl);
     // 下一帧再加 open，保证从右侧滑入的过渡生效
     requestAnimationFrame(function () {
       detailView.classList.add('open');
@@ -5348,6 +5383,7 @@ input:focus, textarea:focus { outline: none; }
   function hideDetail() {
     if (!detailView || detailView.hidden) return;
     detailView.classList.remove('open');
+    // 收起时平滑回到全局视图
     setSplit(false);
     setTimeout(function () {
       detailView.hidden = true;
@@ -5556,7 +5592,7 @@ input:focus, textarea:focus { outline: none; }
     world.style.transform = 'translate(' + view.tx + 'px,' + view.ty + 'px) scale(' + view.s + ')';
   }
 
-  function fitView() {
+  function fitView(animate) {
     var cw = canvas.clientWidth, ch = canvas.clientHeight;
     if (!cw || !ch) return;
     var phase = currentPhase();
@@ -5571,10 +5607,16 @@ input:focus, textarea:focus { outline: none; }
     minX -= 90; maxX += 90; minY -= 90; maxY += 90;
     var w = maxX - minX, h = maxY - minY;
     var s = Math.min(cw / w, ch / h) * 0.95;
-    view.s = s;
-    view.tx = (cw - w * s) / 2 - minX * s;
-    view.ty = (ch - h * s) / 2 - minY * s;
-    applyView();
+    var tx = (cw - w * s) / 2 - minX * s;
+    var ty = (ch - h * s) / 2 - minY * s;
+    if (animate) {
+      animateTo(tx, ty, s, 420);
+    } else {
+      view.s = s;
+      view.tx = tx;
+      view.ty = ty;
+      applyView();
+    }
   }
 
   // ============ 画布交互 ============
@@ -5587,6 +5629,7 @@ input:focus, textarea:focus { outline: none; }
   }
 
   canvas.addEventListener('mousedown', function (e) {
+    stopAnim();
     var nodeEl = e.target.closest('.node');
     var titleEl = e.target.closest('.project-title, .stage-label');
     moved = false;
@@ -5650,6 +5693,7 @@ input:focus, textarea:focus { outline: none; }
 
   canvas.addEventListener('wheel', function (e) {
     e.preventDefault();
+    stopAnim();
     var r = canvas.getBoundingClientRect();
     var mx = e.clientX - r.left, my = e.clientY - r.top;
     var factor = e.deltaY < 0 ? 1.1 : 0.9;
@@ -5744,16 +5788,20 @@ input:focus, textarea:focus { outline: none; }
   // ============ 详情页 ============
   var detailCtx = null; // { type:'hub'|'node'|'item', node:?, item:? }
 
+  function nodeEl(id) {
+    return world.querySelector('.node[data-node-id="' + id + '"]');
+  }
+
   function openNodeDetail(node) {
     detailCtx = node ? { type: 'node', node: node } : { type: 'hub' };
     renderDetail();
-    showDetail();
+    showDetail(node ? nodeEl(node.id) : null);
   }
 
   function openItemDetail(node, item) {
     detailCtx = { type: 'item', node: node, item: item };
     renderDetail();
-    showDetail();
+    showDetail(nodeEl(node.id));
   }
 
   function renderDetail() {
