@@ -3507,17 +3507,18 @@ input:focus, textarea:focus { outline: none; }
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   padding: 0;
   border-radius: 50%;
   border: 1px solid var(--glass-border);
   background: transparent;
   color: var(--text-faint);
-  font-size: 13px;
-  line-height: 1;
+  line-height: 0;
   opacity: .55;
   transition: opacity .15s ease, border-color .15s ease, color .15s ease, background .15s ease;
 }
 .node:hover .node-add { opacity: 1; }
+.node-add svg, .node-del svg { display: block; }
 .node-add:hover {
   border-color: var(--accent);
   color: var(--text);
@@ -3531,13 +3532,13 @@ input:focus, textarea:focus { outline: none; }
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   padding: 0;
   border-radius: 50%;
   border: 1px solid var(--glass-border);
   background: transparent;
   color: var(--text-faint);
-  font-size: 13px;
-  line-height: 1;
+  line-height: 0;
   opacity: .55;
   transition: opacity .15s ease, border-color .15s ease, color .15s ease, background .15s ease;
 }
@@ -5477,8 +5478,8 @@ input:focus, textarea:focus { outline: none; }
       el.innerHTML =
         '<div class="node-card">' +
         '<div class="node-head"><span class="node-num">' + ('0' + (i + 1)).slice(-2) + '</span><span class="node-title">' + esc(node.title) + '</span>' +
-        '<button class="node-add" type="button" aria-label="添加子任务" title="添加子任务">＋</button>' +
-        '<button class="node-del" type="button" aria-label="删除该环节" title="删除该环节">×</button></div>' +
+        '<button class="node-add" type="button" aria-label="添加子任务" title="添加子任务"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M5 1.4v7.2M1.4 5h7.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>' +
+        '<button class="node-del" type="button" aria-label="删除该环节" title="删除该环节"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2.4 2.4l5.2 5.2M7.6 2.4l-5.2 5.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>' +
         '<div class="node-items">' + itemsHtml + '</div>' +
         '</div>';
       var addBtn = el.querySelector('.node-add');
