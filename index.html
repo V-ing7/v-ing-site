@@ -3805,19 +3805,7 @@ input:focus, textarea:focus { outline: none; }
 .outline-item .oi-title { flex: 1; font-size: 14px; }
 
 @media (max-width: 760px) {
-  /* 手机端改为上下分屏：抽屉从底部升起，画布留上半屏 */
-  #detailView {
-    top: auto;
-    bottom: 0;
-    left: 0;
-    width: 100vw;
-    height: 50vh;
-    border-left: none;
-    border-top: 1px solid var(--border);
-    box-shadow: 0 -24px 60px rgba(0, 0, 0, .35);
-    transform: translateY(100%);
-  }
-  #detailView.open { transform: translateY(0); }
+  #detailView { width: 100vw; }
 }
 </style>
 
@@ -5369,42 +5357,12 @@ input:focus, textarea:focus { outline: none; }
   }
 
   var PANEL_DUR = 360;
-  // 记录画布原始尺寸，移动端上下分屏后需要还原
-  var HOST_H = host ? host.style.height : '';
-  var HOST_MIN_H = host ? host.style.minHeight : '';
-
-  function isMobileSplit() {
-    return window.innerWidth <= 760;
-  }
 
   function setSplit(on, focusEl) {
     if (!host) return;
     clearTimeout(setSplit._cam);
-    var ease = 'cubic-bezier(.22,1,.36,1)';
-    host.style.transition = 'width ' + PANEL_DUR + 'ms ' + ease + ', height ' + PANEL_DUR + 'ms ' + ease;
-
-    if (isMobileSplit()) {
-      // 上下分屏：画布占上半屏，抽屉从底部升起
-      host.style.width = '100%';
-      if (on) {
-        host.style.height = '50vh';
-        host.style.minHeight = '0';
-      } else {
-        host.style.height = HOST_H;
-        host.style.minHeight = HOST_MIN_H;
-      }
-      if (on) {
-        // 让画布顶部对齐视口，保证上半屏可见
-        setTimeout(function () {
-          try { host.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { host.scrollIntoView(); }
-        }, 30);
-      }
-    } else {
-      host.style.height = HOST_H;
-      host.style.minHeight = HOST_MIN_H;
-      host.style.width = on ? '50%' : '100%';
-    }
-
+    host.style.transition = 'width ' + PANEL_DUR + 'ms cubic-bezier(.22,1,.36,1)';
+    host.style.width = (on && window.innerWidth > 760) ? '50%' : '100%';
     // 镜头几乎同时启动（80ms），目标逐帧按当前画布尺寸计算，
     // 这样面板展开/收起与镜头推拉是一条连续运动，没有停顿感
     setSplit._cam = setTimeout(function () {
@@ -5922,15 +5880,9 @@ input:focus, textarea:focus { outline: none; }
     }
   });
 
-  // 窗口尺寸变化时，重新对齐分屏方向（桌面左右 / 手机上下）
+  // 窗口尺寸变化时，保持左右分屏比例
   window.addEventListener('resize', function () {
-    if (!detailView.hidden) {
-      setSplit(true);
-    } else if (host) {
-      host.style.width = '100%';
-      host.style.height = HOST_H;
-      host.style.minHeight = HOST_MIN_H;
-    }
+    if (!detailView.hidden) setSplit(true);
   });
 
   // 切换到其他页签时自动收起抽屉并保存
