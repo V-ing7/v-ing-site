@@ -6188,6 +6188,30 @@ textarea.sb-cell-desc{
   .ve-card-panel .vc-face-label{margin-bottom:0}
 }
 
+/* Light theme: panel was designed dark-only; swap gray glows/noise for a
+   clean white card and lift text contrast so captions stay legible. */
+[data-theme="light"] .ve-card-panel{
+  background:
+    radial-gradient(680px 380px at 50% 0%, rgba(166,124,66,.05), transparent 60%),
+    var(--surface);
+  border-color: var(--separator);
+}
+[data-theme="light"] .ve-card-panel::before{ opacity:0; }
+[data-theme="light"] .vc-card-wrap{
+  filter: drop-shadow(0 28px 56px rgba(0,0,0,.22)) drop-shadow(0 6px 16px rgba(0,0,0,.10));
+}
+[data-theme="light"] .vc-page-title,
+[data-theme="light"] .vc-face-label,
+[data-theme="light"] .vc-legend .desc,
+[data-theme="light"] .vc-spec-title{ color:var(--text-secondary); }
+[data-theme="light"] .vc-meta-line{ color:rgba(60,60,67,.78); font-size:11px; font-weight:500; }
+[data-theme="light"] .vc-page-title .dot{ background:var(--text-secondary); }
+[data-theme="light"] .vc-face-label .cn{ color:var(--text-secondary); }
+[data-theme="light"] .vc-meta-line .sep{ background:rgba(60,60,67,.4); }
+[data-theme="light"] .vc-legend .hex{ color:#a67c3a; }
+[data-theme="light"] .vc-legend .swatch{ border-color:var(--separator); }
+[data-theme="light"] .vc-spec-section{ border-color:var(--separator); }
+
 /* ================================================================
    AI Floating Assistant (DeepSeek)
    ================================================================ */
