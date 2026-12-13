@@ -3112,7 +3112,12 @@
   collabCards.forEach(function(card){
     card.addEventListener('click',function(){
       var target=card.getAttribute('data-collab-target');
-      showSubPage(target);
+      if(currentView!=='collab'){
+        switchView('collab');
+        setTimeout(function(){showSubPage(target);},460);
+      }else{
+        showSubPage(target);
+      }
     });
   });
 
