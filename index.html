@@ -32,7 +32,7 @@
 
   <meta name="format-detection" content="telephone=no" />
 
-  <link rel="stylesheet" href="css/style.css?v=20261213a">
+  <link rel="stylesheet" href="css/style.css?v=20261213b">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
 
@@ -340,7 +340,31 @@
 
       -webkit-overflow-scrolling:touch;padding:6px 24px 20px;scrollbar-width:thin}
 
-    .collab-scroll .collab-card{flex:0 0 min(360px,82vw);max-width:360px;scroll-snap-align:start;margin:0}
+    .collab-mini{flex:0 0 168px;scroll-snap-align:start;display:flex;flex-direction:column;align-items:center;
+
+      gap:10px;padding:20px 14px;border-radius:16px;background:rgba(255,255,255,.04);
+
+      border:1px solid rgba(255,255,255,.08);cursor:pointer;text-align:center;
+
+      transition:transform .22s ease,background .22s ease,border-color .22s ease}
+
+    .collab-mini:hover{transform:translateY(-3px);background:rgba(255,255,255,.07);border-color:rgba(201,169,110,.32)}
+
+    .collab-mini-logo{width:52px;height:52px;display:flex;align-items:center;justify-content:center;border-radius:12px;background:rgba(255,255,255,.05)}
+
+    .collab-mini-logo img{max-width:36px;max-height:36px;object-fit:contain;display:block}
+
+    .collab-mini-logo-text{font-size:20px;font-weight:700;color:var(--text-primary)}
+
+    .collab-mini-name{font-size:.86rem;font-weight:600;color:var(--text-primary);letter-spacing:.02em}
+
+    .collab-mini-tag{font-size:.7rem;color:var(--text-secondary)}
+
+    [data-theme="light"] .collab-mini{background:rgba(0,0,0,.03);border-color:rgba(0,0,0,.08)}
+
+    [data-theme="light"] .collab-mini:hover{background:rgba(0,0,0,.05);border-color:rgba(166,124,66,.35)}
+
+    [data-theme="light"] .collab-mini-logo{background:rgba(0,0,0,.04)}
 
     .collab-scroll::-webkit-scrollbar{height:8px}
 
@@ -694,151 +718,25 @@
 
         <div class="collab-scroll">
 
-
-
-              <!-- 零跑 -->
-
-              <div class="collab-card reveal" data-collab-target="leap">
-
-                <div class="collab-card-glow collab-glow-leap"></div>
-
-                <div class="collab-card-head">
-
-                  <div class="collab-logo collab-logo-leap">
-
-                    <img src="assets/leapmotor.svg" alt="零跑汽车" class="collab-logo-img" loading="lazy" decoding="async" />
-
-                  </div>
-
-                  <div class="collab-card-info">
-
-                    <h4 data-cn="零跑汽车" data-en="Leapmotor">零跑汽车</h4>
-
-                    <span class="collab-tag" data-cn="智能电动汽车" data-en="Smart EV">智能电动汽车</span>
-
-                  </div>
-
-                </div>
-
-                <div class="collab-card-body">
-
-                  <div class="collab-stat-row">
-
-                    <div class="collab-stat">
-
-                      <span class="cs-num">3</span>
-
-                      <span class="cs-label" data-cn="进行中项目" data-en="Active Projects">进行中项目</span>
-
-                    </div>
-
-                    <div class="collab-stat">
-
-                      <span class="cs-num">8</span>
-
-                      <span class="cs-label" data-cn="已完成项目" data-en="Completed">已完成项目</span>
-
-                    </div>
-
-                    <div class="collab-stat">
-
-                      <span class="cs-num">1</span>
-
-                      <span class="cs-label" data-cn="平台投放" data-en="Platforms">平台投放</span>
-
-                    </div>
-
-                  </div>
-
-                  <p class="collab-desc" data-cn="技术驱动的智能电动汽车品牌，致力于让智能出行惠及大众。联合创作品牌短片、产品体验视觉与智能驾驶场景内容。" data-en="Technology-driven smart EV brand, making intelligent mobility accessible. Co-creating brand films, product experience visuals and smart driving content.">技术驱动的智能电动汽车品牌，致力于让智能出行惠及大众。联合创作品牌短片、产品体验视觉与智能驾驶场景内容。</p>
-
-                  <div class="collab-platforms">
-
-                  </div>
-
-                </div>
-
-                <div class="collab-card-foot">
-
-                  <span class="collab-status collab-status-active" data-cn="● 合作进行中" data-en="● Active Partnership">● 合作进行中</span>
-
-                  <span class="collab-enter" data-cn="查看详情 →" data-en="View Details →">查看详情 →</span>
-
-                </div>
-
-              </div>
-
-              <!-- 中鑫之宝 -->
-
-              <div class="collab-card reveal" data-collab-target="zxzb">
-
-                <div class="collab-card-glow collab-glow-zxzb"></div>
-
-                <div class="collab-card-head">
-
-                  <div class="collab-logo collab-logo-zxzb">
-
-                    <span class="collab-logo-text">中</span>
-
-                  </div>
-
-                  <div class="collab-card-info">
-
-                    <h4 data-cn="中鑫之宝" data-en="Zhongxin Zhibao">中鑫之宝</h4>
-
-                    <span class="collab-tag" data-cn="汽车高端服务" data-en="Premium Auto Service">汽车高端服务</span>
-
-                  </div>
-
-                </div>
-
-                <div class="collab-card-body">
-
-                  <div class="collab-stat-row">
-
-                    <div class="collab-stat">
-
-                      <span class="cs-num">2</span>
-
-                      <span class="cs-label" data-cn="进行中项目" data-en="Active Projects">进行中项目</span>
-
-                    </div>
-
-                    <div class="collab-stat">
-
-                      <span class="cs-num">5</span>
-
-                      <span class="cs-label" data-cn="已完成项目" data-en="Completed">已完成项目</span>
-
-                    </div>
-
-                    <div class="collab-stat">
-
-                      <span class="cs-num">2</span>
-
-                      <span class="cs-label" data-cn="平台投放" data-en="Platforms">平台投放</span>
-
-                    </div>
-
-                  </div>
-
-                  <p class="collab-desc" data-cn="中高端及豪华车独立售后服务品牌，覆盖维修保养、钣金喷漆、审车等全链路。联合创作服务宣传片与门店体验纪实内容。" data-en="Premium auto aftermarket service brand, covering maintenance, paint, inspection and more. Co-creating service promos and store experience documentaries.">中高端及豪华车独立售后服务品牌，覆盖维修保养、钣金喷漆、审车等全链路。联合创作服务宣传片与门店体验纪实内容。</p>
-
-                  <div class="collab-platforms">
-
-                  </div>
-
-                </div>
-
-                <div class="collab-card-foot">
-
-                  <span class="collab-status collab-status-active" data-cn="● 合作进行中" data-en="● Active Partnership">● 合作进行中</span>
-
-                  <span class="collab-enter" data-cn="查看详情 →" data-en="View Details →">查看详情 →</span>
-
-                </div>
-
-              </div>
+        <div class="collab-mini" data-collab-target="leap">
+
+          <div class="collab-mini-logo"><img src="assets/leapmotor.svg" alt="零跑汽车" loading="lazy" decoding="async" /></div>
+
+          <div class="collab-mini-name" data-cn="零跑汽车" data-en="Leapmotor">零跑汽车</div>
+
+          <div class="collab-mini-tag" data-cn="智能电动汽车" data-en="Smart EV">智能电动汽车</div>
+
+        </div>
+
+        <div class="collab-mini" data-collab-target="zxzb">
+
+          <div class="collab-mini-logo"><span class="collab-mini-logo-text">中</span></div>
+
+          <div class="collab-mini-name" data-cn="中鑫之宝" data-en="Zhongxin Zhibao">中鑫之宝</div>
+
+          <div class="collab-mini-tag" data-cn="汽车高端服务" data-en="Premium Auto Service">汽车高端服务</div>
+
+        </div>
 
         </div>
 
@@ -5270,7 +5168,7 @@ input:focus, textarea:focus { outline: none; }
 
   <script src="https://cdn.jsdelivr.net/npm/qr-code-styling@1.6.0-rc.1/lib/qr-code-styling.js" async></script>
 
-  <script src="js/app.js?v=20261213a" defer></script>
+  <script src="js/app.js?v=20261213b" defer></script>
 
 <script>
 (function () {
