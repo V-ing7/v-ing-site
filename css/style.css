@@ -1663,6 +1663,10 @@ body.ws-locked .blob{
   from{opacity:0;transform:translateY(12px) scale(.992)}
   to{opacity:1;transform:translateY(0) scale(1)}
 }
+/* 影视创作面板：内部子视图切换（计划表 / 影视创作） */
+.sb-subtabs{margin:0 auto 18px;position:relative;z-index:2}
+.sb-view{display:none}
+.sb-view-active{display:block;animation:ws-panel-in .35s cubic-bezier(.25,.46,.45,.94) both}
 
 /* VE Design Workbench */
 .ve-design-wrap{

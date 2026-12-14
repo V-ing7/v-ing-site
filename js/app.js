@@ -1851,7 +1851,6 @@
   var wsTabs=document.getElementById('wsTabs');
   var segIndicator=document.getElementById('segIndicator');
   var wsPanels={
-    plan:document.getElementById('ws-panel-plan'),
     unified:document.getElementById('ws-panel-unified'),
     storyboard:document.getElementById('ws-panel-storyboard'),
     console:document.getElementById('ws-panel-console'),
@@ -1865,15 +1864,18 @@
   var collabCards=document.querySelectorAll('[data-collab-target]');
 
   function switchWsTab(tab){
+    // 「计划表」已并入「影视创作」面板，旧入口统一路由到影视创作的计划表子视图
+    var sbView='';
+    if(tab==='plan'){ sbView='plan'; tab='storyboard'; }
     // Update buttons
-    document.querySelectorAll('.seg-btn').forEach(function(btn){
+    document.querySelectorAll('.seg-btn[data-ws-tab]').forEach(function(btn){
       btn.classList.remove('active');
       if(btn.getAttribute('data-ws-tab')===tab)btn.classList.add('active');
     });
     // Move indicator
     if(segIndicator){
       segIndicator.classList.remove('seg-right','seg-pos-1','seg-pos-2','seg-pos-3','seg-pos-4','seg-pos-5','seg-pos-6','seg-pos-7','seg-pos-8');
-      var pos = {'plan':1,'unified':2,'storyboard':3,'console':4,'agent':5,'card':6,'settings':7}[tab] || 1;
+      var pos = {'unified':1,'storyboard':2,'console':3,'agent':4,'card':5,'settings':6}[tab] || 1;
       segIndicator.classList.add('seg-pos-'+pos);
     }
     // Switch panels
@@ -1890,6 +1892,18 @@
       wsPanels[tab].querySelectorAll('.reveal').forEach(function(el){
         el.classList.add('visible');
       });
+    }
+    // 影视创作面板：应用内部子视图（计划表 / 影视创作）
+    if(sbView) switchSbView(sbView);
+    if(tab==='storyboard'){
+      var sbPane=document.querySelector('.sb-view-active');
+      if(sbPane){
+        sbPane.querySelectorAll('.reveal').forEach(function(el){ el.classList.add('visible'); });
+      }
+      if(document.querySelector('.sb-view-active[data-sb-pane="mm"]')){
+        // 心智图之前处于隐藏状态，首次显示后需要重算尺寸
+        setTimeout(function(){ try{ window.dispatchEvent(new Event('resize')); }catch(e){} }, 120);
+      }
     }
     // Animate rings when switching to unified
     if(tab==='unified'){
@@ -1926,6 +1940,32 @@
         window.scrollTo({top:targetY,behavior:'auto'});
       }
     }
+  }
+
+  /* 影视创作面板内部子视图：计划表 / 影视创作 */
+  var wsSubTabs=document.getElementById('wsSubTabs');
+  function switchSbView(view){
+    document.querySelectorAll('.seg-btn[data-sb-view]').forEach(function(btn){
+      btn.classList.toggle('active', btn.getAttribute('data-sb-view')===view);
+    });
+    document.querySelectorAll('.sb-view').forEach(function(pane){
+      pane.classList.toggle('sb-view-active', pane.getAttribute('data-sb-pane')===view);
+    });
+    var active=document.querySelector('.sb-view[data-sb-pane="'+view+'"]');
+    if(active){
+      active.querySelectorAll('.reveal').forEach(function(el){ el.classList.add('visible'); });
+    }
+    setTimeout(function(){ checkReveals(); }, 80);
+    if(view==='mm'){
+      // 心智图从隐藏切到显示后需要重算尺寸
+      setTimeout(function(){ try{ window.dispatchEvent(new Event('resize')); }catch(e){} }, 80);
+    }
+  }
+  if(wsSubTabs){
+    wsSubTabs.addEventListener('click', function(e){
+      var btn=e.target.closest('.seg-btn[data-sb-view]');
+      if(btn) switchSbView(btn.getAttribute('data-sb-view'));
+    });
   }
 
   function showCollabHub(){
