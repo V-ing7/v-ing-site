@@ -6041,33 +6041,54 @@
 
   /* ===== 久坐提醒（仅工作台） ===== */
   (function(){
-    var INTERVAL = 30 * 60;   /* 30 分钟 */
-    var SNOOZE = 10 * 60;     /* 稍后 10 分钟 */
-    var acc = 0, target = INTERVAL, shown = false, last = Date.now(), wasInWs = false;
+    var KEY_EN='vg_sedentary_enabled', KEY_IV='vg_sedentary_interval';
+    function cfg(){
+      var en = localStorage.getItem(KEY_EN);
+      var iv = parseInt(localStorage.getItem(KEY_IV),10);
+      if(!(iv>=5 && iv<=180)) iv = 30;
+      return { enabled: en!=='0', minutes: iv };
+    }
+    var acc=0, override=0, shown=false, last=Date.now(), wasInWs=false;
     function el(){ return document.getElementById('sedentaryToast'); }
     function vibrate(){ try{ if(navigator.vibrate) navigator.vibrate([280,140,280,140,280]); }catch(e){} }
-    function show(){ var t = el(); if(!t) return; shown = true; t.classList.add('show'); vibrate();
+    function show(){ var t=el(); if(!t) return; shown=true; t.classList.add('show'); vibrate();
       setTimeout(function(){ if(shown) vibrate(); }, 1200); }
-    function hide(){ var t = el(); if(t) t.classList.remove('show'); shown = false; }
+    function hide(){ var t=el(); if(t) t.classList.remove('show'); shown=false; }
     function bind(){
-      var d = document.getElementById('sedentaryDismiss');
-      var s = document.getElementById('sedentarySnooze');
-      if(d) d.addEventListener('click', function(){ hide(); acc = 0; target = INTERVAL; });
-      if(s) s.addEventListener('click', function(){ hide(); acc = 0; target = SNOOZE; });
+      var d=document.getElementById('sedentaryDismiss');
+      var s=document.getElementById('sedentarySnooze');
+      if(d) d.addEventListener('click', function(){ hide(); acc=0; override=0; });
+      if(s) s.addEventListener('click', function(){ hide(); acc=0; override=10*60; });
+      var en=document.getElementById('sedentaryEnable');
+      var iv=document.getElementById('sedentaryInterval');
+      if(en){
+        en.checked = cfg().enabled;
+        en.addEventListener('change', function(){ localStorage.setItem(KEY_EN, en.checked?'1':'0'); acc=0; override=0; if(!en.checked) hide(); });
+      }
+      if(iv){
+        iv.value = String(cfg().minutes);
+        iv.addEventListener('change', function(){
+          var m = parseInt(iv.value,10);
+          if(!(m>=5 && m<=180)) m = 30;
+          iv.value = String(m);
+          localStorage.setItem(KEY_IV, String(m)); acc=0; override=0;
+        });
+      }
     }
-    if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
+    if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', bind);
     else bind();
     setInterval(function(){
-      var now = Date.now();
-      var dt = (now - last) / 1000; last = now;
-      if(dt < 0 || dt > 30) dt = 1;
-      var inWs = (typeof currentView !== 'undefined' && currentView === 'workspace');
-      var visible = document.visibilityState === 'visible';
-      if(!inWs){ if(wasInWs){ acc = 0; target = INTERVAL; } wasInWs = false; return; }
-      wasInWs = true;
+      var now=Date.now(); var dt=(now-last)/1000; last=now;
+      if(dt<0 || dt>30) dt=1;
+      var c=cfg();
+      var inWs=(typeof currentView!=='undefined' && currentView==='workspace');
+      var visible=document.visibilityState==='visible';
+      if(!c.enabled || !inWs){ if(wasInWs){ acc=0; override=0; } wasInWs=inWs; if(!c.enabled && shown) hide(); return; }
+      wasInWs=true;
       if(shown || !visible) return;
       acc += dt;
-      if(acc >= target){ acc = target; show(); }
+      var target = override ? override : c.minutes*60;
+      if(acc >= target){ acc=target; show(); }
     }, 1000);
   })();
 

@@ -32,7 +32,7 @@
 
   <meta name="format-detection" content="telephone=no" />
 
-  <link rel="stylesheet" href="css/style.css?v=20261214a">
+  <link rel="stylesheet" href="css/style.css?v=20261214b">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
 
@@ -403,6 +403,8 @@
     [data-theme="light"] .sedentary-desc{color:rgba(60,60,67,.75)}
     [data-theme="light"] .sedentary-btn{background:#bf9247;color:#fff}
     [data-theme="light"] .sedentary-btn.ghost{background:transparent;border-color:rgba(0,0,0,.16);color:rgba(28,28,30,.8)}
+    .sedentary-cfg-row{align-items:center;gap:10px}
+    .sedentary-cfg-label,.sedentary-cfg-unit{font-size:.82rem;color:var(--text-secondary)}
     /* Sync status badge styles */
 
     .sync-badge{padding:4px 10px;border-radius:20px;font-size:.75rem;font-weight:600;
@@ -4703,7 +4705,37 @@ input:focus, textarea:focus { outline: none; }
 
               <p class="vmi-settings-hint" id="wsChatHint" data-cn="对话会自动保存到云端，刷新页面或换设备解锁后都能接着聊。" data-en="Conversations are saved to the cloud, so a refresh or another device picks up where you left off.">对话会自动保存到云端，刷新页面或换设备解锁后都能接着聊。</p>
 
-            </div>
+            </div>
+            <div class="vmi-settings-block">
+
+              <div class="ai-memory-head">
+
+                <span data-cn="久坐提醒" data-en="Stand-up reminder">久坐提醒</span>
+
+              </div>
+
+              <label class="vmi-settings-toggle">
+
+                <input type="checkbox" id="sedentaryEnable">
+
+                <span data-cn="启用久坐提醒（仅工作台）" data-en="Enable stand-up reminder (workspace only)">启用久坐提醒（仅工作台）</span>
+
+              </label>
+
+              <div class="vmi-settings-row sedentary-cfg-row">
+
+                <span class="sedentary-cfg-label" data-cn="提醒间隔" data-en="Interval">提醒间隔</span>
+
+                <input type="number" id="sedentaryInterval" class="vmi-settings-input vmi-input-short" min="5" max="180" step="5" value="30">
+
+                <span class="sedentary-cfg-unit" data-cn="分钟" data-en="min">分钟</span>
+
+              </div>
+
+              <p class="vmi-settings-hint" data-cn="在工作台连续停留、页面可见，累计到设定分钟数会从顶部弹出提醒并震动；离开工作台自动暂停。" data-en="While in the workspace with the page visible, a reminder slides down from the top and vibrates once the set time is reached. It pauses when you leave.">在工作台连续停留、页面可见，累计到设定分钟数会从顶部弹出提醒并震动；离开工作台自动暂停。</p>
+
+            </div>
+
 
           </div>
 
@@ -5199,7 +5231,7 @@ input:focus, textarea:focus { outline: none; }
 
   <script src="https://cdn.jsdelivr.net/npm/qr-code-styling@1.6.0-rc.1/lib/qr-code-styling.js" async></script>
 
-  <script src="js/app.js?v=20261214a" defer></script>
+  <script src="js/app.js?v=20261214b" defer></script>
 
 <script>
 (function () {
