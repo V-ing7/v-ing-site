@@ -6048,17 +6048,54 @@
       if(!(iv>=5 && iv<=180)) iv = 30;
       return { enabled: en!=='0', minutes: iv };
     }
-    var acc=0, override=0, shown=false, last=Date.now(), wasInWs=false;
+    var acc=0, override=0, shown=false, last=Date.now(), wasInWs=false, alarmTimer=null, audioCtx=null;
     function el(){ return document.getElementById('sedentaryToast'); }
-    function vibrate(){ try{ if(navigator.vibrate) navigator.vibrate([280,140,280,140,280]); }catch(e){} }
-    function show(){ var t=el(); if(!t) return; shown=true; t.classList.add('show'); vibrate();
-      setTimeout(function(){ if(shown) vibrate(); }, 1200); }
-    function hide(){ var t=el(); if(t) t.classList.remove('show'); shown=false; }
+    function ensureAudio(){
+      try{
+        if(!audioCtx){ audioCtx = new (window.AudioContext||window.webkitAudioContext)(); }
+        if(audioCtx && audioCtx.state==='suspended'){ audioCtx.resume(); }
+      }catch(e){}
+      return audioCtx;
+    }
+    ['pointerdown','keydown','touchstart','click'].forEach(function(ev){
+      window.addEventListener(ev, function(){ ensureAudio(); }, {once:true, passive:true});
+    });
+    function ping(freq, when, dur){
+      var ac=ensureAudio(); if(!ac) return;
+      try{
+        var t=ac.currentTime + (when||0);
+        var o=ac.createOscillator(), g=ac.createGain();
+        o.type='triangle'; o.frequency.setValueAtTime(freq, t);
+        o.connect(g); g.connect(ac.destination);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.22, t+0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+        o.start(t); o.stop(t+dur+0.03);
+      }catch(e){}
+    }
+    function buzz(){ try{ if(navigator.vibrate) navigator.vibrate([300,120,300]); }catch(e){} }
+    function startAlarm(){
+      ensureAudio(); stopAlarm();
+      var end = Date.now()+20000;
+      function cycle(){
+        if(!shown || Date.now()>end){ stopAlarm(); return; }
+        ping(880,0,0.14); ping(1174,0.18,0.14); ping(880,0.36,0.14);
+        buzz();
+      }
+      cycle();
+      alarmTimer = setInterval(cycle, 1600);
+    }
+    function stopAlarm(){ if(alarmTimer){ clearInterval(alarmTimer); alarmTimer=null; } }
+    function show(){ var t=el(); if(!t) return; shown=true; t.classList.add('show'); startAlarm(); }
+    function hide(){ var t=el(); if(t) t.classList.remove('show'); shown=false; stopAlarm(); }
+    window.__sedentaryTest = function(){ show(); };
     function bind(){
       var d=document.getElementById('sedentaryDismiss');
       var s=document.getElementById('sedentarySnooze');
+      var tb=document.getElementById('sedentaryTest');
       if(d) d.addEventListener('click', function(){ hide(); acc=0; override=0; });
       if(s) s.addEventListener('click', function(){ hide(); acc=0; override=10*60; });
+      if(tb) tb.addEventListener('click', function(){ show(); });
       var en=document.getElementById('sedentaryEnable');
       var iv=document.getElementById('sedentaryInterval');
       if(en){
