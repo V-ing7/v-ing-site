@@ -11,10 +11,11 @@
  */
 
 import {
-  AI_KEY_SETTING,
   deleteSetting,
   getSetting,
-  resolveApiKey,
+  normalizeProvider,
+  providerConfig,
+  resolveProviderKey,
   setSetting
 } from '../_lib/app-settings.js';
 
@@ -89,14 +90,19 @@ function maskKey(key) {
   return '••••••••' + key.slice(-4);
 }
 
-async function buildStatus(env) {
-  const resolved = await resolveApiKey(env);
+async function buildStatus(env, provider) {
+  const key = normalizeProvider(provider);
+  const cfg = providerConfig(key);
+  const resolved = await resolveProviderKey(env, key);
   let updatedAt = null;
   if (resolved.source === 'custom') {
-    const stored = await getSetting(env, AI_KEY_SETTING);
+    const stored = await getSetting(env, cfg.setting);
     updatedAt = stored ? stored.updatedAt : null;
   }
   return {
+    provider: key,
+    label: cfg.label,
+    model: cfg.defaultModel,
     hasKey: !!resolved.key,
     source: resolved.source,
     masked: maskKey(resolved.key),
@@ -117,7 +123,8 @@ export async function onRequestGet(context) {
   }
   if (!checkPassword(request, env)) return jsonResp({ error: 'Unauthorized' }, 403, hdrs);
   try {
-    return jsonResp(await buildStatus(env), 200, hdrs);
+    const provider = normalizeProvider(new URL(request.url).searchParams.get('provider'));
+    return jsonResp(await buildStatus(env, provider), 200, hdrs);
   } catch (e) {
     console.error('[v-ing-ai-config] read failed:', e && e.message);
     return jsonResp({ error: 'Read failed' }, 500, hdrs);
@@ -146,13 +153,14 @@ export async function onRequestPost(context) {
   }
 
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+  const provider = normalizeProvider(body.provider);
   if (apiKey.length < MIN_KEY_CHARS || apiKey.length > MAX_KEY_CHARS || /\s/.test(apiKey)) {
     return jsonResp({ error: 'Invalid key' }, 400, hdrs);
   }
 
   try {
-    await setSetting(env, AI_KEY_SETTING, apiKey);
-    const status = await buildStatus(env);
+    await setSetting(env, providerConfig(provider).setting, apiKey);
+    const status = await buildStatus(env, provider);
     return jsonResp({ ok: true, ...status }, 200, hdrs);
   } catch (e) {
     console.error('[v-ing-ai-config] write failed:', e && e.message);
@@ -170,8 +178,9 @@ export async function onRequestDelete(context) {
   if (!checkPassword(request, env)) return jsonResp({ error: 'Unauthorized' }, 403, hdrs);
 
   try {
-    await deleteSetting(env, AI_KEY_SETTING);
-    const status = await buildStatus(env);
+    const provider = normalizeProvider(new URL(request.url).searchParams.get('provider'));
+    await deleteSetting(env, providerConfig(provider).setting);
+    const status = await buildStatus(env, provider);
     return jsonResp({ ok: true, ...status }, 200, hdrs);
   } catch (e) {
     console.error('[v-ing-ai-config] delete failed:', e && e.message);

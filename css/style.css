@@ -6323,6 +6323,47 @@ textarea.sb-cell-desc{
   align-items:center;
   gap:6px;
 }
+/* AI 服务商切换（DeepSeek / GPT） */
+.ai-dock-provider,
+.vmi-provider-switch{
+  display:inline-flex;
+  align-items:center;
+  gap:2px;
+  padding:3px;
+  border-radius:10px;
+  background:rgba(255,255,255,.05);
+  border:1px solid rgba(255,255,255,.10);
+}
+.ai-provider-btn,
+.vmi-provider-btn{
+  padding:5px 10px;
+  border:0;
+  border-radius:7px;
+  background:transparent;
+  cursor:pointer;
+  font-size:.7rem;
+  font-weight:600;
+  color:var(--text-secondary);
+  white-space:nowrap;
+  transition:background .2s ease,color .2s ease;
+}
+.ai-provider-btn.active,
+.vmi-provider-btn.active{
+  background:rgba(255,255,255,.14);
+  color:var(--text-primary);
+}
+[data-theme="light"] .ai-dock-provider,
+[data-theme="light"] .vmi-provider-switch{
+  background:rgba(0,0,0,.04);
+  border-color:rgba(0,0,0,.08);
+}
+[data-theme="light"] .ai-provider-btn.active,
+[data-theme="light"] .vmi-provider-btn.active{
+  background:rgba(0,0,0,.08);
+  color:#1c1c1e;
+}
+.vmi-provider-switch{margin:14px 0 0}
+.vmi-provider-btn{font-size:.78rem;padding:6px 14px}
 .ai-dock-btn,
 .ai-dock-close{
   padding:6px 10px;
