@@ -6045,11 +6045,12 @@
     function cfg(){
       var en = localStorage.getItem(KEY_EN);
       var iv = parseInt(localStorage.getItem(KEY_IV),10);
-      if(!(iv>=5 && iv<=180)) iv = 30;
+      if(!(iv>=1 && iv<=180)) iv = 30;
       return { enabled: en!=='0', minutes: iv };
     }
-    var acc=0, override=0, shown=false, last=Date.now(), wasInWs=false, alarmTimer=null, audioCtx=null;
+    var start=0, overrideSec=0, shown=false, alarmTimer=null, audioCtx=null;
     function el(){ return document.getElementById('sedentaryToast'); }
+    function wsActive(){ var v=document.getElementById('view-workspace'); return !!(v && v.classList.contains('view-active')); }
     function ensureAudio(){
       try{
         if(!audioCtx){ audioCtx = new (window.AudioContext||window.webkitAudioContext)(); }
@@ -6093,39 +6094,36 @@
       var d=document.getElementById('sedentaryDismiss');
       var s=document.getElementById('sedentarySnooze');
       var tb=document.getElementById('sedentaryTest');
-      if(d) d.addEventListener('click', function(){ hide(); acc=0; override=0; });
-      if(s) s.addEventListener('click', function(){ hide(); acc=0; override=10*60; });
+      if(d) d.addEventListener('click', function(){ hide(); start=Date.now(); overrideSec=0; });
+      if(s) s.addEventListener('click', function(){ hide(); start=Date.now(); overrideSec=600; });
       if(tb) tb.addEventListener('click', function(){ show(); });
       var en=document.getElementById('sedentaryEnable');
       var iv=document.getElementById('sedentaryInterval');
       if(en){
         en.checked = cfg().enabled;
-        en.addEventListener('change', function(){ localStorage.setItem(KEY_EN, en.checked?'1':'0'); acc=0; override=0; if(!en.checked) hide(); });
+        en.addEventListener('change', function(){ localStorage.setItem(KEY_EN, en.checked?'1':'0'); if(en.checked){ start=Date.now(); } else { hide(); start=0; } overrideSec=0; });
       }
       if(iv){
         iv.value = String(cfg().minutes);
         iv.addEventListener('change', function(){
           var m = parseInt(iv.value,10);
-          if(!(m>=5 && m<=180)) m = 30;
+          if(!(m>=1 && m<=180)) m = 30;
           iv.value = String(m);
-          localStorage.setItem(KEY_IV, String(m)); acc=0; override=0;
+          localStorage.setItem(KEY_IV, String(m)); start=Date.now(); overrideSec=0;
         });
       }
     }
     if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', bind);
     else bind();
     setInterval(function(){
-      var now=Date.now(); var dt=(now-last)/1000; last=now;
-      if(dt<0 || dt>30) dt=1;
+      var now=Date.now();
       var c=cfg();
-      var inWs=(typeof currentView!=='undefined' && currentView==='workspace');
-      var visible=document.visibilityState==='visible';
-      if(!c.enabled || !inWs){ if(wasInWs){ acc=0; override=0; } wasInWs=inWs; if(!c.enabled && shown) hide(); return; }
-      wasInWs=true;
-      if(shown || !visible) return;
-      acc += dt;
-      var target = override ? override : c.minutes*60;
-      if(acc >= target){ acc=target; show(); }
+      var act=wsActive();
+      if(!c.enabled || !act){ start=0; if(!c.enabled && shown) hide(); return; }
+      if(!start){ start=now; }
+      if(shown){ return; }
+      var targetSec = overrideSec ? overrideSec : c.minutes*60;
+      if((now-start)/1000 >= targetSec){ show(); }
     }, 1000);
   })();
 
