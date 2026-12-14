@@ -2045,6 +2045,45 @@
   var aiChatLoaded=false;
   var aiChatSaveTimer=null;
 
+  /* ---------- AI Provider（DeepSeek / GPT） ---------- */
+  // 服务商只存前端偏好，Key 仍在云端；切换后聊天与设置面板同步生效。
+  var AI_PROVIDER_KEY='ving-ai-provider';
+  var aiProvider='deepseek';
+  try{
+    var _storedProvider=localStorage.getItem(AI_PROVIDER_KEY);
+    if(_storedProvider==='openai'||_storedProvider==='deepseek')aiProvider=_storedProvider;
+  }catch(e){}
+  var aiProviderBtns=document.querySelectorAll('[data-ai-provider]');
+
+  function aiProviderLabel(p){
+    return (p||aiProvider)==='openai'?'GPT':'DeepSeek';
+  }
+
+  function aiApplyProviderUI(){
+    aiProviderBtns.forEach(function(btn){
+      var on=btn.getAttribute('data-ai-provider')===aiProvider;
+      btn.classList.toggle('active',on);
+      btn.setAttribute('aria-pressed',on?'true':'false');
+    });
+  }
+
+  function aiSetProvider(p,skipReload){
+    aiProvider=(p==='openai')?'openai':'deepseek';
+    try{ localStorage.setItem(AI_PROVIDER_KEY,aiProvider); }catch(e){}
+    aiApplyProviderUI();
+    if(!skipReload)vmiLoadKeyStatus();
+  }
+
+  aiProviderBtns.forEach(function(btn){
+    btn.addEventListener('click',function(){
+      var next=btn.getAttribute('data-ai-provider');
+      if(next===aiProvider)return;
+      aiSetProvider(next);
+      aiSetStatus((lang==='zh'?'已切换为 ':'Switched to ')+aiProviderLabel());
+    });
+  });
+  aiApplyProviderUI();
+
   function aiRefreshLockState(){
     if(!aiDock)return;
     aiDock.classList.toggle('ai-dock-locked',!isWsUnlocked());
@@ -2271,7 +2310,7 @@
     if(!pwd)return Promise.reject(new Error('auth'));
     var opts={method:method,headers:{'X-Password':pwd}};
     if(body){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}
-    return fetch(WORKER_API+'/api/v-ing-ai-config',opts).then(function(res){
+    return fetch(WORKER_API+'/api/v-ing-ai-config?provider='+encodeURIComponent(aiProvider),opts).then(function(res){
       if(!res.ok)throw new Error(res.status===403?'auth':'http');
       return res.json();
     });
@@ -2286,8 +2325,9 @@
   function vmiRenderKeyStatus(d,prefix){
     if(!vmiKeyStatus)return;
     var zh=lang==='zh';
+    var label=aiProviderLabel();
     if(!d||!d.hasKey){
-      vmiSetStatus(zh?'当前：尚未配置 Key，Vmi 无法回复。':'Current: no key configured, Vmi cannot reply.','error');
+      vmiSetStatus(zh?'当前（'+label+'）：尚未配置 Key，Vmi 无法回复。':'Current ('+label+'): no key configured, Vmi cannot reply.','error');
       return;
     }
     var when='';
@@ -2299,7 +2339,7 @@
     var mid=d.source==='custom'
       ? (zh?'自定义 Key':'custom key')
       : (zh?'环境变量 Key':'environment key');
-    vmiSetStatus((prefix?prefix+' ':'')+(zh?'当前：使用':'Current: using')+' '+mid+'（'+d.masked+'）'+when,'ok');
+    vmiSetStatus((prefix?prefix+' ':'')+(zh?'当前（'+label+'）：使用':'Current ('+label+'): using')+' '+mid+'（'+d.masked+'）'+when,'ok');
   }
 
   function vmiLoadKeyStatus(){
@@ -2323,7 +2363,7 @@
       return;
     }
     vmiSetStatus(lang==='zh'?'正在保存…':'Saving…','');
-    vmiConfigRequest('POST',{apiKey:key}).then(function(d){
+    vmiConfigRequest('POST',{apiKey:key,provider:aiProvider}).then(function(d){
       vmiKeyInput.value='';
       vmiRenderKeyStatus(d,lang==='zh'?'已保存。':'Saved.');
     }).catch(function(err){
@@ -2335,9 +2375,10 @@
   }
 
   function vmiClearKey(){
+    var label=aiProviderLabel();
     var ok=window.confirm(lang==='zh'
-      ? '清除自定义 Key，改用云端环境变量中的 Key？'
-      : 'Remove the custom key and fall back to the environment key?');
+      ? '清除 '+label+' 的自定义 Key，改用云端环境变量中的 Key？'
+      : 'Remove the custom '+label+' key and fall back to the environment key?');
     if(!ok)return;
     vmiConfigRequest('DELETE','').then(function(d){
       vmiRenderKeyStatus(d,lang==='zh'?'已清除。':'Removed.');
@@ -2584,7 +2625,7 @@
     var zh=lang==='zh';
     if(kind==='auth')return zh?'密码已失效，请重新解锁工作台。':'Session expired. Please unlock the workspace again.';
     if(kind==='rate')return zh?'请求太频繁，请稍后再试。':'Too many requests, please try again shortly.';
-    if(kind==='config')return zh?'Vmi 的 API Key 无效或未配置，请到「工作台 → 设置」更换。':'The Vmi API key is missing or invalid. Update it in Workspace → Settings.';
+    if(kind==='config')return zh?aiProviderLabel()+' 的 API Key 无效或未配置，请到「工作台 → 设置」更换。':'The '+aiProviderLabel()+' API key is missing or invalid. Update it in Workspace → Settings.';
     if(kind==='network')return zh?'连接失败，请检查网络后重试。':'Connection failed. Check your network and retry.';
     return zh?'Vmi 暂时无法回复，请稍后重试。':'Vmi is unavailable. Please try again.';
   }
@@ -2966,6 +3007,7 @@
         headers:{'Content-Type':'application/json','X-Password':pwd},
         body:JSON.stringify({
           messages:aiMessages,
+          provider:aiProvider,
           model:'deepseek-chat',
           tools_enabled:rounds<AI_MAX_TOOL_ROUNDS,
           page_state:aiPageState()

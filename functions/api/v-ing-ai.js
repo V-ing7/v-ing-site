@@ -23,7 +23,7 @@ import {
   buildMemoryBlock,
   saveMemories
 } from '../_lib/ai-memory.js';
-import { resolveApiKey } from '../_lib/app-settings.js';
+import { normalizeProvider, providerConfig, resolveProviderKey } from '../_lib/app-settings.js';
 
 const ALLOWED_ORIGINS = [
   'https://v-ing-site.pages.dev',
@@ -32,8 +32,6 @@ const ALLOWED_ORIGINS = [
   'http://127.0.0.1:3000'
 ];
 
-const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
-const ALLOWED_MODELS = ['deepseek-chat', 'deepseek-reasoner'];
 const DEFAULT_SYSTEM_PROMPT =
   '你叫 Vmi，是「微影 V-ing」影视创作工作室的 AI 助手，负责协助创作计划、脚本、分镜、文案与日常影视制作问题。默认使用中文。' +
   '你和用户是熟识的朋友关系：说话自然、有温度，不客套，回答仍然简洁、具体、可执行。' +
@@ -267,7 +265,7 @@ function clampNumber(value, min, max, fallback) {
 
 // Normalise + validate the client payload. Returns { messages, model, ... }
 // or { error } describing why it was rejected.
-function normalizePayload(body) {
+function normalizePayload(body, cfg) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) {
     return { error: 'Invalid messages' };
   }
@@ -337,7 +335,7 @@ function normalizePayload(body) {
     messages.unshift({ role: 'system', content: systemContent });
   }
 
-  const model = ALLOWED_MODELS.includes(body.model) ? body.model : 'deepseek-chat';
+  const model = cfg.models.includes(body.model) ? body.model : cfg.defaultModel;
   return {
     messages,
     model,
@@ -348,16 +346,16 @@ function normalizePayload(body) {
   };
 }
 
-async function extractMemories(env, apiKey, userText, existingBlock) {
+async function extractMemories(env, cfg, apiKey, userText, existingBlock) {
   try {
-    const res = await fetch(DEEPSEEK_URL, {
+    const res = await fetch(cfg.url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + apiKey
       },
       body: JSON.stringify({
-        model: 'deepseek-chat',
+        model: cfg.defaultModel,
         messages: [
           { role: 'system', content: MEMORY_EXTRACT_PROMPT },
           {
@@ -409,11 +407,6 @@ export async function onRequestGet(context) {
 export async function onRequestPost(context) {
   const { request, env } = context;
   const hdrs = corsHeaders(request);
-  const resolvedKey = await resolveApiKey(env);
-  if (!resolvedKey.key) {
-    return jsonResp({ error: 'AI not configured' }, 503, hdrs);
-  }
-  const apiKey = resolvedKey.key;
 
   const rl = checkRateLimit(getClientIP(request));
   if (!rl.allowed) {
@@ -440,7 +433,16 @@ export async function onRequestPost(context) {
     return jsonResp({ error: 'Invalid JSON' }, 400, hdrs);
   }
 
-  const payload = normalizePayload(body);
+  // 服务商决定 Key 来源、上游地址与模型白名单（body.provider 由前端传入）
+  const provider = normalizeProvider(body.provider);
+  const cfg = providerConfig(provider);
+  const resolvedKey = await resolveProviderKey(env, provider);
+  if (!resolvedKey.key) {
+    return jsonResp({ error: 'AI not configured', provider }, 503, hdrs);
+  }
+  const apiKey = resolvedKey.key;
+
+  const payload = normalizePayload(body, cfg);
   if (payload.error) {
     return jsonResp({ error: payload.error }, 400, hdrs);
   }
@@ -474,7 +476,7 @@ export async function onRequestPost(context) {
       upstreamBody.tools = ALLOWED_TOOLS;
       upstreamBody.tool_choice = 'auto';
     }
-    upstream = await fetch(DEEPSEEK_URL, {
+    upstream = await fetch(cfg.url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -511,7 +513,7 @@ export async function onRequestPost(context) {
       .join('\n---\n')
       .slice(0, 2000);
     if (recentUserText) {
-      context.waitUntil(extractMemories(env, apiKey, recentUserText, memoryBlock));
+      context.waitUntil(extractMemories(env, cfg, apiKey, recentUserText, memoryBlock));
     }
   }
 

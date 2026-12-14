@@ -8,6 +8,35 @@
 
 const SETTINGS_TABLE = 'app_settings';
 export const AI_KEY_SETTING = 'deepseek_api_key';
+export const OPENAI_KEY_SETTING = 'openai_api_key';
+
+// 对话服务商。两边都是 OpenAI 兼容接口，只有地址、Key 位置与模型白名单不同。
+export const AI_PROVIDERS = {
+  deepseek: {
+    label: 'DeepSeek',
+    setting: AI_KEY_SETTING,
+    envKey: 'DEEPSEEK_API_KEY',
+    url: 'https://api.deepseek.com/chat/completions',
+    defaultModel: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner']
+  },
+  openai: {
+    label: 'GPT',
+    setting: OPENAI_KEY_SETTING,
+    envKey: 'OPENAI_API_KEY',
+    url: 'https://api.openai.com/v1/chat/completions',
+    defaultModel: 'gpt-4o-mini',
+    models: ['gpt-4o-mini', 'gpt-4o']
+  }
+};
+
+export function normalizeProvider(provider) {
+  return provider === 'openai' ? 'openai' : 'deepseek';
+}
+
+export function providerConfig(provider) {
+  return AI_PROVIDERS[normalizeProvider(provider)];
+}
 
 // Tencent Cloud TTS config. SecretId and SecretKey are stored separately so
 // either half can be replaced without retyping the other.
@@ -68,17 +97,24 @@ export async function deleteSetting(env, key) {
 
 // Custom key in D1 wins over the environment variable, so replacing a key
 // takes effect immediately without a redeploy.
-export async function resolveApiKey(env) {
+export async function resolveProviderKey(env, provider) {
+  const key = normalizeProvider(provider);
+  const cfg = AI_PROVIDERS[key];
   if (env.DB) {
-    const stored = await getSetting(env, AI_KEY_SETTING);
+    const stored = await getSetting(env, cfg.setting);
     if (stored && stored.value) {
-      return { key: stored.value, source: 'custom' };
+      return { key: stored.value, source: 'custom', provider: key };
     }
   }
-  if (env.DEEPSEEK_API_KEY) {
-    return { key: env.DEEPSEEK_API_KEY, source: 'env' };
+  if (env[cfg.envKey]) {
+    return { key: env[cfg.envKey], source: 'env', provider: key };
   }
-  return { key: '', source: 'none' };
+  return { key: '', source: 'none', provider: key };
+}
+
+// 兼容旧调用：不传 provider 时按 DeepSeek 处理。
+export async function resolveApiKey(env, provider) {
+  return resolveProviderKey(env, provider);
 }
 
 // Tencent Cloud TTS config. A pair stored in D1 wins over the environment;
