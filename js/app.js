@@ -3957,27 +3957,30 @@
   // Update grand total summary (progress bar version)
   function updateGrandTotal(data){
     var totalShoot = 0, totalEdit = 0;
-    Object.keys(data).forEach(function(key){
-      if(data[key] && typeof data[key].shoot === 'number'){
-        totalShoot += data[key].shoot;
-        totalEdit += data[key].edit;
-      }
-    });
 
-    // Calculate grand target
+    // 只统计日报里仍在展示的品牌：隐藏区块（如已下线的中鑫之宝）不进总数与目标
     var brandSections = unifiedPanel ? unifiedPanel.querySelectorAll('.unified-brand-section') : [];
     var grandTarget = 0;
     brandSections.forEach(function(section){
+      if(section.hidden) return;
       var head = section.querySelector('.unified-brand-head h3');
       if(!head) return;
       var text = head.textContent.trim();
       var cards = section.querySelectorAll('.streamer-card');
+      cards.forEach(function(c){
+        var pcts = c.querySelectorAll('.sr-pct');
+        var key = pcts[0] ? pcts[0].getAttribute('data-streamer') : null;
+        if(key && data[key] && typeof data[key].shoot === 'number'){
+          totalShoot += data[key].shoot;
+          totalEdit += data[key].edit;
+        }
+      });
       if(text.indexOf('零跑') > -1){
         grandTarget += 60 * cards.length;
       } else if(text.indexOf('人设') > -1 || text.indexOf('IP') > -1){
         grandTarget += 20;
       } else {
-        // 中鑫之宝: no fixed target, add their shoot count
+        // 无固定目标的品牌：按实际拍摄数计算
         cards.forEach(function(c){
           var pcts = c.querySelectorAll('.sr-pct');
           var key = pcts[0] ? pcts[0].getAttribute('data-streamer') : null;
