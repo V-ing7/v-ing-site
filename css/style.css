@@ -3870,6 +3870,18 @@ body.ws-locked .blob{
    element to re-sample the background each frame (catastrophic on iOS).
    On touch devices, make these decorative layers static so the browser
    can cache backdrop layers and the main thread stays free. */
+/* 日报是长面板，iOS 滚动到后半截时 backdrop-filter 常常不重绘，
+   面板背景直接发黑。触屏设备改为近实底 + 独立合成层，
+   不依赖背景采样，圆角与边框保持不变。 */
+@media (hover:none), (pointer:coarse){
+  .unified-report-wrap{
+    background:rgba(26,26,30,.96);
+    backdrop-filter:none;
+    -webkit-backdrop-filter:none;
+    transform:translateZ(0);
+  }
+  [data-theme="light"] .unified-report-wrap{background:rgba(255,255,255,.94)}
+}
 /* ================================================================
    渲染性能优化 (纯 CSS, 不依赖 JS)
    注意: 不使用 content-visibility:auto — 它会导致滚动时内容延迟出现
