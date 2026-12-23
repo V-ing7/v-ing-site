@@ -6300,27 +6300,25 @@ textarea.sb-cell-desc{
   background:linear-gradient(180deg,rgba(201,169,110,.18),rgba(201,169,110,.05));
 }
 
-/* 「下载 PDF」离屏渲染舞台：纸面浅色版 */
+/* 「下载 PDF」打印页（新窗口 body.resume-print） */
 .resume-download.is-busy{opacity:.6;pointer-events:none}
-.resume-pdf-stage{
-  position:fixed;left:-12000px;top:0;z-index:-1;
-  width:760px;padding:28px 26px;box-sizing:border-box;
-  background:#fff;
-}
-.resume-pdf-stage .resume-panel{
-  margin:0!important;width:100%!important;max-width:none!important;
-  padding:30px 26px!important;border:0!important;border-radius:0!important;
+body.resume-print{margin:0;background:#fff;display:flex;justify-content:center;padding:18mm 14mm;box-sizing:border-box}
+body.resume-print .resume-panel{
+  margin:0!important;width:100%!important;max-width:760px!important;
+  padding:0!important;border:0!important;border-radius:0!important;
   background:#fff!important;box-shadow:none!important;
 }
-.resume-pdf-stage .resume-panel::before,
-.resume-pdf-stage .resume-panel::after{display:none!important}
-.resume-pdf-stage .resume-download{display:none!important}
-/* html2canvas 不支持 background-clip:text，PDF 里改用实体金色 */
-.resume-pdf-stage .resume-name{
-  background:none!important;color:#8a6d3b!important;
-  -webkit-text-fill-color:#8a6d3b!important;
+body.resume-print .resume-panel::before,
+body.resume-print .resume-panel::after{display:none!important}
+body.resume-print .resume-download{display:none!important}
+@media print{
+  /* margin:0 让 Chrome 不打印页眉页脚（日期 / 标题 / 页码） */
+  @page{size:A4;margin:0}
+  html,body{background:#fff!important}
+  body.resume-print{padding:14mm 13mm;display:block}
+  body.resume-print .resume-panel{max-width:none!important}
+  body.resume-print .resume-card{break-inside:avoid;page-break-inside:avoid}
 }
-.resume-pdf-stage .resume-name-en{-webkit-text-fill-color:#a67c3a!important}
 
 /* 姓名区 */
 .resume-hero{display:flex;align-items:center;gap:22px}
