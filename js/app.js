@@ -3677,84 +3677,50 @@
   function downloadResumePDF(){
     var panel = document.getElementById('wsResumePanel');
     if(!panel) return;
-    if(typeof html2canvas === 'undefined' || !(window.jspdf && window.jspdf.jsPDF)){
-      alert(lang==='zh' ? 'PDF 组件未加载，请刷新后重试' : 'The PDF library failed to load. Please refresh and try again.');
+
+    var cssLink = document.querySelector('link[href*="css/style.css"]');
+    var cssHref = cssLink ? cssLink.href : (location.origin + location.pathname.replace(/[^/]*$/, '') + 'css/style.css');
+    var fontHref = 'https://fonts.googleapis.com/css2?family=ZCOOL+XiaoWei&family=JetBrains+Mono:wght@300;400;500&family=Noto+Sans+SC:wght@300;400;500;700&display=swap';
+    var title = lang === 'zh' ? '林威-Vikyi-简历' : 'Vikyi-L-Resume';
+
+    var w = window.open('', '_blank');
+    if(!w){
+      alert(lang==='zh' ? '请允许弹出窗口后再试' : 'Please allow pop-ups and try again');
       return;
     }
 
-    var btn = document.getElementById('resumeDownloadBtn');
-    var label = btn ? btn.querySelector('span') : null;
-    var originalLabel = label ? label.textContent : '';
-    if(btn) btn.classList.add('is-busy');
-    if(label) label.textContent = lang==='zh' ? '生成中...' : 'Generating...';
+    // 独立打印页：只放简历 + 浅色纸面样式；@page margin:0 可让浏览器不打印页眉页脚
+    var doc = '<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8">'
+      + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+      + '<title>' + title + '</title>'
+      + '<link rel="preconnect" href="https://fonts.googleapis.com">'
+      + '<link rel="stylesheet" href="' + fontHref + '" media="print" onload="this.media=\'all\'">'
+      + '<link rel="stylesheet" href="' + cssHref + '">'
+      + '</head><body class="resume-print">' + panel.outerHTML + '</body></html>';
 
-    // 离屏克隆一份纸面版（浅色、无外框/水印/按钮），避免截进暗色主题
-    var stage = document.createElement('div');
-    stage.className = 'resume-pdf-stage';
-    stage.setAttribute('data-theme', 'light');
-    stage.setAttribute('aria-hidden', 'true');
-    var clone = panel.cloneNode(true);
-    clone.removeAttribute('id');
-    clone.classList.remove('reveal');
-    clone.querySelectorAll('[id]').forEach(function(el){ el.removeAttribute('id'); });
-    stage.appendChild(clone);
-    document.body.appendChild(stage);
+    w.document.open();
+    w.document.write(doc);
+    w.document.close();
 
-    function cleanup(){
-      if(stage.parentNode) stage.parentNode.removeChild(stage);
-      if(btn) btn.classList.remove('is-busy');
-      if(label) label.textContent = originalLabel;
+    var printed = false;
+    function fire(){
+      if(printed) return;
+      printed = true;
+      try{ w.focus(); w.print(); }catch(e){
+        console.warn('print failed:', e);
+        alert(lang==='zh' ? '当前浏览器不支持直接打印，请在新窗口里选择「打印 → 另存为 PDF」' : 'Printing is not supported here. In the new window choose Print → Save as PDF.');
+      }
     }
-
-    function build(){
-      html2canvas(clone, {
-        backgroundColor: '#ffffff',
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        windowWidth: 820
-      }).then(function(canvas){
-        var pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-        var margin = 12;
-        var contentW = 210 - margin * 2;
-        var contentH = 297 - margin * 2;
-        var mmPerPx = contentW / canvas.width;
-        var fullH = canvas.height * mmPerPx;
-
-        if(fullH <= contentH){
-          pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', margin, margin, contentW, fullH);
-        }else{
-          // 内容超过一页时按页切片，避免被硬裁断
-          var sliceH = Math.floor(contentH / mmPerPx);
-          var pages = Math.ceil(canvas.height / sliceH);
-          for(var i = 0; i < pages; i++){
-            var sy = i * sliceH;
-            var h = Math.min(sliceH, canvas.height - sy);
-            var tmp = document.createElement('canvas');
-            tmp.width = canvas.width;
-            tmp.height = h;
-            var ctx = tmp.getContext('2d');
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, tmp.width, tmp.height);
-            ctx.drawImage(canvas, 0, sy, canvas.width, h, 0, 0, canvas.width, h);
-            if(i > 0) pdf.addPage();
-            pdf.addImage(tmp.toDataURL('image/jpeg', 0.95), 'JPEG', margin, margin, contentW, h * mmPerPx);
-          }
+    // 等字体加载完再唤起打印，保证衬线字体与金色描边完整
+    function afterFonts(){
+      try{
+        if(w.document.fonts && w.document.fonts.ready){
+          w.document.fonts.ready.then(function(){ setTimeout(fire, 80); });
         }
-
-        pdf.save(lang==='zh' ? '林威-Vikyi-简历.pdf' : 'Vikyi-L-Resume.pdf');
-      }).catch(function(err){
-        console.error('resume pdf failed:', err);
-        alert(lang==='zh' ? 'PDF 生成失败，请重试' : 'Failed to generate the PDF. Please try again.');
-      }).then(cleanup, cleanup);
+      }catch(e){}
     }
-
-    // 等字体就绪，保证衬线字体与金色描边完整渲染
-    if(document.fonts && document.fonts.ready){
-      document.fonts.ready.then(function(){ setTimeout(build, 80); });
-    }else{
-      setTimeout(build, 80);
-    }
+    w.addEventListener('load', function(){ afterFonts(); setTimeout(fire, 1500); });
+    setTimeout(fire, 2200);
   }
 
   var resumeDownloadBtn = document.getElementById('resumeDownloadBtn');
