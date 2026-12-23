@@ -6229,6 +6229,87 @@ textarea.sb-cell-desc{
 [data-theme="light"] .vc-spec-section{ border-color:var(--separator); }
 
 /* ================================================================
+   Resume — 名片下方的个人简历
+   ================================================================ */
+.resume-panel{
+  width:100%;max-width:640px;margin:32px auto 0;
+  padding:28px 24px 20px;
+  border-radius:16px;
+  border:1px solid rgba(255,255,255,.06);
+  background:
+    radial-gradient(600px 300px at 20% 0%,rgba(230,190,138,.06),transparent 60%),
+    #1a1a1a;
+  display:flex;flex-direction:column;gap:20px;
+}
+.resume-title-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.resume-eyebrow{font-size:10px;letter-spacing:3px;color:#86868b;text-transform:uppercase;font-weight:600}
+.resume-no{font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:1px;color:#5a5a5e}
+.resume-hero{display:flex;align-items:center;gap:16px}
+.resume-avatar{
+  width:56px;height:56px;flex-shrink:0;border-radius:14px;
+  display:flex;align-items:center;justify-content:center;
+  font-size:22px;font-weight:700;color:#1a1a1a;
+  background:linear-gradient(135deg,#e6be8a,#C9A96E);
+  box-shadow:0 8px 20px rgba(230,190,138,.18);
+}
+.resume-name{
+  margin:0;font-size:22px;font-weight:700;color:#f2f2f7;letter-spacing:.5px;
+  display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;
+}
+.resume-name-en{font-size:12px;font-weight:500;color:#C9A96E;letter-spacing:1.5px}
+.resume-role{margin-top:4px;font-size:12px;color:#e6be8a;letter-spacing:1px}
+.resume-meta{margin-top:6px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:10px;color:#86868b}
+.resume-meta i{width:3px;height:3px;border-radius:50%;background:#48484a}
+.resume-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.resume-card{
+  padding:16px;border-radius:12px;
+  background:rgba(255,255,255,.03);
+  border:1px solid rgba(255,255,255,.05);
+}
+.resume-card-wide{grid-column:1 / -1}
+.resume-card-title{
+  margin:0 0 10px;font-size:11px;font-weight:600;letter-spacing:2px;
+  color:#e8d5b0;display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.resume-card-title span{font-size:8px;letter-spacing:2px;color:#5a5a5e;font-weight:500}
+.resume-text{margin:0;font-size:12px;line-height:1.85;color:#c8c8cc}
+.resume-tags{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.resume-tags li{
+  padding:4px 9px;border-radius:6px;font-size:10px;letter-spacing:.5px;
+  color:#e6be8a;background:rgba(230,190,138,.08);
+  border:1px solid rgba(230,190,138,.18);
+}
+.resume-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.resume-list li{position:relative;padding-left:12px;font-size:11px;line-height:1.6;color:#c8c8cc}
+.resume-list li::before{content:'';position:absolute;left:0;top:7px;width:4px;height:4px;border-radius:50%;background:#C9A96E}
+.resume-foot{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;
+  padding-top:14px;border-top:1px dashed rgba(201,169,110,.16);
+  font-size:10px;color:#86868b;letter-spacing:.5px;
+}
+.resume-foot b{color:#e6be8a;font-weight:600}
+@media(max-width:520px){
+  .resume-panel{margin-top:24px;padding:22px 16px 16px;gap:16px}
+  .resume-grid{grid-template-columns:1fr}
+  .resume-name{font-size:19px}
+  .resume-avatar{width:48px;height:48px;font-size:18px;border-radius:12px}
+  .resume-foot{flex-direction:column;align-items:flex-start;gap:6px;padding-right:64px}
+}
+[data-theme="light"] .resume-panel{
+  background:rgba(255,255,255,.9);
+  border-color:rgba(0,0,0,.08);
+}
+[data-theme="light"] .resume-card{background:rgba(0,0,0,.03);border-color:rgba(0,0,0,.06)}
+[data-theme="light"] .resume-name{color:#1c1c1e}
+[data-theme="light"] .resume-text,
+[data-theme="light"] .resume-list li{color:#3c3c43}
+[data-theme="light"] .resume-card-title{color:#8a6d3b}
+[data-theme="light"] .resume-eyebrow,
+[data-theme="light"] .resume-meta,
+[data-theme="light"] .resume-foot{color:rgba(60,60,67,.5)}
+[data-theme="light"] .resume-tags li{background:rgba(201,169,110,.12);border-color:rgba(201,169,110,.3);color:#8a6d3b}
+
+/* ================================================================
    AI Floating Assistant (DeepSeek)
    ================================================================ */
 .ai-fab{
