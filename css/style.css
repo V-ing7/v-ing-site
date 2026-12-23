@@ -6273,11 +6273,50 @@ textarea.sb-cell-desc{
 .resume-eyebrow{
   font-family:'JetBrains Mono',monospace;
   font-size:10px;letter-spacing:5px;color:var(--rs-gold-2);
-  text-transform:uppercase;font-weight:500;
+  text-transform:uppercase;font-weight:500;white-space:nowrap;
 }
 .resume-no{
   font-family:'JetBrains Mono',monospace;
-  font-size:10px;letter-spacing:2px;color:rgba(235,235,245,.3);
+  font-size:10px;letter-spacing:2px;color:rgba(235,235,245,.3);white-space:nowrap;
+}
+.resume-actions{display:flex;align-items:center;gap:14px;flex-shrink:0}
+.resume-download{
+  display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
+  padding:7px 12px;border-radius:999px;cursor:pointer;
+  font-size:10px;letter-spacing:1.5px;font-weight:500;
+  color:var(--rs-gold);
+  background:linear-gradient(180deg,rgba(230,190,138,.10),rgba(230,190,138,.02));
+  border:1px solid rgba(230,190,138,.28);
+  transition:background .25s ease,transform .15s ease,box-shadow .25s ease;
+}
+.resume-download svg{flex-shrink:0;opacity:.9}
+.resume-download:hover{
+  background:linear-gradient(180deg,rgba(230,190,138,.2),rgba(230,190,138,.06));
+  box-shadow:0 6px 18px -8px rgba(230,190,138,.45);
+}
+.resume-download:active{transform:scale(.97)}
+[data-theme="light"] .resume-download{
+  color:#8a6d3b;border-color:rgba(138,109,59,.28);
+  background:linear-gradient(180deg,rgba(201,169,110,.18),rgba(201,169,110,.05));
+}
+
+/* 简历打印页（由「下载 PDF」打开的新窗口 body.resume-print） */
+body.resume-print{margin:0;background:#fff;display:flex;justify-content:center;padding:18mm 14mm}
+body.resume-print .resume-panel{
+  margin:0!important;width:100%!important;max-width:760px!important;
+  padding:0!important;border:0!important;border-radius:0!important;
+  background:#fff!important;box-shadow:none!important;
+}
+body.resume-print .resume-panel::before,
+body.resume-print .resume-panel::after{display:none!important}
+body.resume-print .resume-download{display:none!important}
+body.resume-print .resume-name{font-size:30px}
+body.resume-print .resume-foot{border-top-color:rgba(138,109,59,.25)}
+@media print{
+  @page{size:A4;margin:14mm 13mm}
+  body.resume-print{padding:0;display:block}
+  body.resume-print .resume-panel{max-width:none!important}
+  body.resume-print .resume-card{break-inside:avoid;page-break-inside:avoid}
 }
 
 /* 姓名区 */
@@ -6375,6 +6414,10 @@ textarea.sb-cell-desc{
   .resume-avatar{width:48px;height:48px;font-size:19px;box-shadow:0 0 0 5px rgba(230,190,138,.045)}
   .resume-hero{gap:16px}
   .resume-role{letter-spacing:2.5px;font-size:10px}
+  .resume-no{display:none}
+  .resume-actions{gap:10px}
+  .resume-eyebrow{letter-spacing:3px;font-size:9px}
+  .resume-download{padding:6px 10px;letter-spacing:1px}
   .resume-foot{flex-direction:column;align-items:flex-start;gap:6px;padding-right:64px}
   .resume-panel::after{font-size:88px;bottom:-34px}
 }

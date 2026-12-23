@@ -3673,6 +3673,60 @@
     });
   });
 
+  /* ---------- Resume → PDF（打印成矢量 PDF） ---------- */
+  function downloadResumePDF(){
+    var panel = document.getElementById('wsResumePanel');
+    if(!panel) return;
+
+    var cssLink = document.querySelector('link[href*="css/style.css"]');
+    var cssHref = cssLink ? cssLink.href : (location.origin + location.pathname.replace(/[^/]*$/, '') + 'css/style.css');
+    var fontHref = 'https://fonts.googleapis.com/css2?family=ZCOOL+XiaoWei&family=JetBrains+Mono:wght@300;400;500&family=Noto+Sans+SC:wght@300;400;500;700&display=swap';
+    var title = lang === 'zh' ? '林威-Vikyi-简历' : 'Vikyi-L-Resume';
+
+    var w = window.open('', '_blank');
+    if(!w){
+      alert(lang==='zh' ? '请允许弹出窗口后再试' : 'Please allow pop-ups and try again');
+      return;
+    }
+
+    var doc = '<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8">'
+      + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+      + '<title>' + title + '</title>'
+      + '<link rel="preconnect" href="https://fonts.googleapis.com">'
+      + '<link rel="stylesheet" href="' + fontHref + '" media="print" onload="this.media=\'all\'">'
+      + '<link rel="stylesheet" href="' + cssHref + '">'
+      + '</head><body class="resume-print">' + panel.outerHTML + '</body></html>';
+
+    w.document.open();
+    w.document.write(doc);
+    w.document.close();
+
+    var printed = false;
+    function fire(){
+      if(printed) return;
+      printed = true;
+      try{ w.focus(); w.print(); }catch(e){
+        console.warn('print failed:', e);
+        alert(lang==='zh' ? '当前浏览器不支持直接打印，请在新窗口里选择「打印 → 另存为 PDF」' : 'Printing is not supported here. In the new window choose Print → Save as PDF.');
+      }
+    }
+    // 等字体加载完再唤起打印，避免 PDF 里字体回退
+    function afterFonts(){
+      try{
+        if(w.document.fonts && w.document.fonts.ready){
+          w.document.fonts.ready.then(function(){ setTimeout(fire, 80); });
+        }
+      }catch(e){}
+    }
+    w.addEventListener('load', function(){ afterFonts(); setTimeout(fire, 1500); });
+    setTimeout(fire, 2000);
+  }
+
+  var resumeDownloadBtn = document.getElementById('resumeDownloadBtn');
+  if(resumeDownloadBtn){
+    resumeDownloadBtn.addEventListener('click', downloadResumePDF);
+  }
+
   /* ---------- Edit Mode for Unified Report ---------- */
   var editToggleBtn = document.getElementById('editToggleBtn');
   var unifiedPanel = document.getElementById('ws-panel-unified');
