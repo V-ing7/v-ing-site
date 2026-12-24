@@ -6232,9 +6232,9 @@ textarea.sb-cell-desc{
    Resume — 名片下方的个人简历（editorial / premium）
    ================================================================ */
 .resume-panel{
-  --rs-gold:#e6be8a;
-  --rs-gold-2:#C9A96E;
-  --rs-line:rgba(230,190,138,.14);
+  --rs-gold:#ff7100;
+  --rs-gold-2:#ff7100;
+  --rs-line:rgba(255,113,0,.14);
   --rs-ink:#f5f1ea;
   --rs-ink-soft:rgba(235,235,245,.52);
   position:relative;
@@ -6243,8 +6243,8 @@ textarea.sb-cell-desc{
   border-radius:20px;
   border:1px solid var(--rs-line);
   background:
-    radial-gradient(120% 90% at 0% 0%,rgba(230,190,138,.10),transparent 55%),
-    radial-gradient(90% 70% at 100% 100%,rgba(201,169,110,.06),transparent 60%),
+    radial-gradient(120% 90% at 0% 0%,rgba(255,113,0,.10),transparent 55%),
+    radial-gradient(90% 70% at 100% 100%,rgba(255,113,0,.06),transparent 60%),
     linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.012) 55%,rgba(255,255,255,0));
   box-shadow:0 40px 80px -40px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.05);
   overflow:hidden;
@@ -6253,7 +6253,7 @@ textarea.sb-cell-desc{
 /* 顶部金线 */
 .resume-panel::before{
   content:'';position:absolute;top:0;left:36px;right:36px;height:1px;pointer-events:none;
-  background:linear-gradient(90deg,transparent,rgba(230,190,138,.5),transparent);
+  background:linear-gradient(90deg,transparent,rgba(255,113,0,.5),transparent);
 }
 /* 底部水印 */
 .resume-panel::after{
@@ -6261,7 +6261,7 @@ textarea.sb-cell-desc{
   position:absolute;right:-8px;bottom:-52px;pointer-events:none;user-select:none;
   font-family:'ZCOOL XiaoWei','Noto Serif SC',serif;
   font-size:124px;line-height:1;letter-spacing:2px;
-  color:rgba(230,190,138,.04);
+  color:rgba(255,113,0,.04);
 }
 .resume-panel > *{position:relative;z-index:1}
 
@@ -6285,19 +6285,19 @@ textarea.sb-cell-desc{
   padding:7px 12px;border-radius:999px;cursor:pointer;
   font-size:10px;letter-spacing:1.5px;font-weight:500;
   color:var(--rs-gold);
-  background:linear-gradient(180deg,rgba(230,190,138,.10),rgba(230,190,138,.02));
-  border:1px solid rgba(230,190,138,.28);
+  background:linear-gradient(180deg,rgba(255,113,0,.10),rgba(255,113,0,.02));
+  border:1px solid rgba(255,113,0,.28);
   transition:background .25s ease,transform .15s ease,box-shadow .25s ease;
 }
 .resume-download svg{flex-shrink:0;opacity:.9}
 .resume-download:hover{
-  background:linear-gradient(180deg,rgba(230,190,138,.2),rgba(230,190,138,.06));
-  box-shadow:0 6px 18px -8px rgba(230,190,138,.45);
+  background:linear-gradient(180deg,rgba(255,113,0,.2),rgba(255,113,0,.06));
+  box-shadow:0 6px 18px -8px rgba(255,113,0,.45);
 }
 .resume-download:active{transform:scale(.97)}
 [data-theme="light"] .resume-download{
-  color:#8a6d3b;border-color:rgba(138,109,59,.28);
-  background:linear-gradient(180deg,rgba(201,169,110,.18),rgba(201,169,110,.05));
+  color:#d95f00;border-color:rgba(217,95,0,.28);
+  background:linear-gradient(180deg,rgba(255,113,0,.18),rgba(255,113,0,.05));
 }
 
 /* 「下载 PDF」打印页（新窗口 body.resume-print） */
@@ -6326,15 +6326,15 @@ body.resume-print .resume-download{display:none!important}
   width:58px;height:58px;flex-shrink:0;border-radius:50%;
   display:flex;align-items:center;justify-content:center;
   font-family:'ZCOOL XiaoWei','Noto Serif SC',serif;font-size:19px;letter-spacing:1.5px;color:var(--rs-gold);
-  background:radial-gradient(circle at 32% 26%,rgba(230,190,138,.18),rgba(230,190,138,.02));
-  border:1px solid rgba(230,190,138,.34);
-  box-shadow:0 0 0 6px rgba(230,190,138,.045),inset 0 1px 0 rgba(255,255,255,.12);
+  background:radial-gradient(circle at 32% 26%,rgba(255,113,0,.18),rgba(255,113,0,.02));
+  border:1px solid rgba(255,113,0,.34);
+  box-shadow:0 0 0 6px rgba(255,113,0,.045),inset 0 1px 0 rgba(255,255,255,.12);
 }
 .resume-name{
   margin:0;
   font-family:'ZCOOL XiaoWei','Noto Serif SC',serif;
   font-weight:400;font-size:33px;letter-spacing:6px;line-height:1.15;
-  background:linear-gradient(100deg,#fbf4e8 6%,#e6be8a 48%,#b6884b 96%);
+  background:linear-gradient(100deg,#ffe6d6 6%,#ff7100 48%,#c25700 96%);
   -webkit-background-clip:text;background-clip:text;
   -webkit-text-fill-color:transparent;
   display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;
@@ -6342,7 +6342,7 @@ body.resume-print .resume-download{display:none!important}
 .resume-name-en{
   font-family:'JetBrains Mono',monospace;
   font-size:11px;font-weight:400;letter-spacing:3px;
-  background:none;-webkit-text-fill-color:rgba(230,190,138,.72);
+  background:none;-webkit-text-fill-color:rgba(255,113,0,.72);
 }
 .resume-role{
   margin-top:10px;font-size:11px;letter-spacing:4px;
@@ -6353,7 +6353,7 @@ body.resume-print .resume-download{display:none!important}
   margin-top:9px;display:flex;flex-wrap:wrap;align-items:center;gap:10px;
   font-size:10px;letter-spacing:1px;color:var(--rs-ink-soft);
 }
-.resume-meta i{width:2px;height:2px;border-radius:50%;background:rgba(230,190,138,.5)}
+.resume-meta i{width:2px;height:2px;border-radius:50%;background:rgba(255,113,0,.5)}
 
 /* 内容区：无卡片的编辑式栅格 */
 .resume-grid{
@@ -6387,23 +6387,23 @@ body.resume-print .resume-download{display:none!important}
 .resume-tags{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none}
 .resume-tags li{
   padding:5px 12px;border-radius:999px;font-size:10px;letter-spacing:1px;
-  color:rgba(230,190,138,.92);
-  border:1px solid rgba(230,190,138,.22);
-  background:linear-gradient(180deg,rgba(230,190,138,.07),rgba(230,190,138,.015));
+  color:rgba(255,113,0,.92);
+  border:1px solid rgba(255,113,0,.22);
+  background:linear-gradient(180deg,rgba(255,113,0,.07),rgba(255,113,0,.015));
 }
 .resume-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
 .resume-cert{
   padding:12px 14px;border-radius:10px;
-  border:1px solid rgba(230,190,138,.22);
-  background:linear-gradient(135deg,rgba(230,190,138,.09),rgba(230,190,138,.015));
+  border:1px solid rgba(255,113,0,.22);
+  background:linear-gradient(135deg,rgba(255,113,0,.09),rgba(255,113,0,.015));
 }
-.resume-cert-name{font-size:12.5px;font-weight:600;letter-spacing:1px;color:#e6be8a}
+.resume-cert-name{font-size:12.5px;font-weight:600;letter-spacing:1px;color:#ff7100}
 .resume-cert-desc{margin-top:5px;font-size:10px;letter-spacing:1px;color:rgba(235,235,245,.5)}
 [data-theme="light"] .resume-cert{
-  border-color:rgba(138,109,59,.26);
-  background:linear-gradient(135deg,rgba(201,169,110,.14),rgba(201,169,110,.03));
+  border-color:rgba(217,95,0,.26);
+  background:linear-gradient(135deg,rgba(255,113,0,.14),rgba(255,113,0,.03));
 }
-[data-theme="light"] .resume-cert-name{color:#8a6d3b}
+[data-theme="light"] .resume-cert-name{color:#d95f00}
 [data-theme="light"] .resume-cert-desc{color:rgba(60,60,67,.52)}
 .resume-list li{
   position:relative;padding-left:14px;font-size:11.5px;line-height:1.7;
@@ -6425,7 +6425,7 @@ body.resume-print .resume-download{display:none!important}
   .resume-panel{margin-top:26px;padding:28px 18px 18px;gap:22px}
   .resume-grid{grid-template-columns:1fr;gap:22px}
   .resume-name{font-size:25px;letter-spacing:4px}
-  .resume-avatar{width:48px;height:48px;font-size:19px;box-shadow:0 0 0 5px rgba(230,190,138,.045)}
+  .resume-avatar{width:48px;height:48px;font-size:19px;box-shadow:0 0 0 5px rgba(255,113,0,.045)}
   .resume-hero{gap:16px}
   .resume-role{letter-spacing:2.5px;font-size:10px}
   .resume-no{display:none}
@@ -6436,32 +6436,32 @@ body.resume-print .resume-download{display:none!important}
   .resume-panel::after{font-size:88px;bottom:-34px}
 }
 [data-theme="light"] .resume-panel{
-  --rs-line:rgba(138,109,59,.16);
+  --rs-line:rgba(217,95,0,.16);
   --rs-ink:#1c1c1e;
   --rs-ink-soft:rgba(60,60,67,.55);
   background:
-    radial-gradient(120% 90% at 0% 0%,rgba(201,169,110,.10),transparent 55%),
+    radial-gradient(120% 90% at 0% 0%,rgba(255,113,0,.10),transparent 55%),
     linear-gradient(180deg,rgba(255,255,255,.98),rgba(255,255,255,.86));
-  border-color:rgba(138,109,59,.18);
+  border-color:rgba(217,95,0,.18);
   box-shadow:0 30px 60px -40px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.9);
 }
 [data-theme="light"] .resume-name{
-  background:linear-gradient(100deg,#4a3a20 6%,#8a6d3b 55%,#b6884b 96%);
+  background:linear-gradient(100deg,#a34a00 6%,#d95f00 55%,#c25700 96%);
   -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
 }
-[data-theme="light"] .resume-name-en{-webkit-text-fill-color:rgba(138,109,59,.75)}
-[data-theme="light"] .resume-eyebrow,[data-theme="light"] .resume-role{color:#8a6d3b}
+[data-theme="light"] .resume-name-en{-webkit-text-fill-color:rgba(217,95,0,.75)}
+[data-theme="light"] .resume-eyebrow,[data-theme="light"] .resume-role{color:#d95f00}
 [data-theme="light"] .resume-text{color:rgba(60,60,67,.8)}
 [data-theme="light"] .resume-list li{color:rgba(60,60,67,.78)}
 [data-theme="light"] .resume-card-title{color:#1c1c1e}
 [data-theme="light"] .resume-card-title span,[data-theme="light"] .resume-no{color:rgba(60,60,67,.32)}
 [data-theme="light"] .resume-tags li{
-  color:#8a6d3b;border-color:rgba(138,109,59,.26);
-  background:linear-gradient(180deg,rgba(201,169,110,.12),rgba(201,169,110,.03));
+  color:#d95f00;border-color:rgba(217,95,0,.26);
+  background:linear-gradient(180deg,rgba(255,113,0,.12),rgba(255,113,0,.03));
 }
-[data-theme="light"] .resume-panel::after{color:rgba(138,109,59,.06)}
+[data-theme="light"] .resume-panel::after{color:rgba(217,95,0,.06)}
 [data-theme="light"] .resume-foot{color:rgba(60,60,67,.45)}
-[data-theme="light"] .resume-foot b{color:#8a6d3b}
+[data-theme="light"] .resume-foot b{color:#d95f00}
 
 /* ================================================================
    AI Floating Assistant (DeepSeek)
