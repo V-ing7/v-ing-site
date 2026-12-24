@@ -6392,6 +6392,19 @@ body.resume-print .resume-download{display:none!important}
   background:linear-gradient(180deg,rgba(230,190,138,.07),rgba(230,190,138,.015));
 }
 .resume-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
+.resume-cert{
+  padding:12px 14px;border-radius:10px;
+  border:1px solid rgba(230,190,138,.22);
+  background:linear-gradient(135deg,rgba(230,190,138,.09),rgba(230,190,138,.015));
+}
+.resume-cert-name{font-size:12.5px;font-weight:600;letter-spacing:1px;color:#e6be8a}
+.resume-cert-desc{margin-top:5px;font-size:10px;letter-spacing:1px;color:rgba(235,235,245,.5)}
+[data-theme="light"] .resume-cert{
+  border-color:rgba(138,109,59,.26);
+  background:linear-gradient(135deg,rgba(201,169,110,.14),rgba(201,169,110,.03));
+}
+[data-theme="light"] .resume-cert-name{color:#8a6d3b}
+[data-theme="light"] .resume-cert-desc{color:rgba(60,60,67,.52)}
 .resume-list li{
   position:relative;padding-left:14px;font-size:11.5px;line-height:1.7;
   color:rgba(235,235,245,.66);letter-spacing:.3px;
