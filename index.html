@@ -32,7 +32,7 @@
 
   <meta name="format-detection" content="telephone=no" />
 
-  <link rel="stylesheet" href="css/style.css?v=20261228a">
+  <link rel="stylesheet" href="css/style.css?v=20261228b">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
 
@@ -5342,7 +5342,7 @@ input:focus, textarea:focus { outline: none; }
 
   <script src="https://cdn.jsdelivr.net/npm/qr-code-styling@1.6.0-rc.1/lib/qr-code-styling.js" async></script>
 
-  <script src="js/app.js?v=20261228a" defer></script>
+  <script src="js/app.js?v=20261228b" defer></script>
 
 <script>
 (function () {
@@ -5510,6 +5510,12 @@ input:focus, textarea:focus { outline: none; }
       return false;
     }
 
+    // 同步前记住正在查看的抽屉，更新后保持打开（不打断预览）
+    var wasOpen = !detailView.hidden;
+    var oldPhaseId = currentPhaseId;
+    var oldCtx = detailCtx;
+    var oldType = oldCtx ? oldCtx.type : '';
+
     db = {
       currentPhaseId: remote.currentPhaseId,
       phases: remote.phases,
@@ -5518,15 +5524,57 @@ input:focus, textarea:focus { outline: none; }
     if (!db.phases.some(function (p) { return p.id === db.currentPhaseId; })) {
       db.currentPhaseId = db.phases[0].id;
     }
+    // 抽屉打开时保持用户当前查看的期数，不被远端切换期数打断
+    if (wasOpen && db.phases.some(function (p) { return p.id === oldPhaseId; })) {
+      db.currentPhaseId = oldPhaseId;
+    }
     currentPhaseId = db.currentPhaseId;
     try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
     // 同步内存数据，避免后续保存把旧 mindmap 写回云端
     if (window.__vingData) window.__vingData.mindmap = snapshotForCloud();
     clearHistory();
-    if (!detailView.hidden) hideDetail();
     renderPhaseTabs();
     renderCanvas();
-    requestAnimationFrame(function () { fitView(); });
+
+    if (wasOpen) {
+      // 把抽屉上下文映射到新数据中的同一节点/子任务
+      var keep = null;
+      if (oldCtx) {
+        if (oldType === 'hub') {
+          keep = { type: 'hub' };
+        } else {
+          var ph = db.phases.find(function (p) { return p.id === oldPhaseId; }) || currentPhase();
+          var nd = ph && ph.nodes ? ph.nodes.find(function (n) { return n.id === (oldCtx.node && oldCtx.node.id); }) : null;
+          if (nd) {
+            if (oldType === 'item') {
+              var it = (nd.items || []).find(function (x) { return x.id === (oldCtx.item && oldCtx.item.id); });
+              keep = it ? { type: 'item', node: nd, item: it } : { type: 'node', node: nd };
+            } else {
+              keep = { type: 'node', node: nd };
+            }
+          }
+        }
+      }
+      if (keep) {
+        detailCtx = keep;
+        var ae = shadow.activeElement;
+        var typing = ae && (ae.id === 'detailTitle' || ae.id === 'detailNote');
+        if (!typing) {
+          var p2 = currentPhase();
+          var t = keep.type === 'hub' ? p2.centerTitle : keep.type === 'node' ? keep.node.title : keep.item.title;
+          var n = keep.type === 'hub' ? '' : keep.type === 'node' ? (keep.node.note || '') : (keep.item.note || '');
+          // 仅当内容或上下文类型变化时才刷新输入框，避免阅读时滚动位置跳动
+          if (keep.type !== oldType || $('detailTitle').value !== (t || '') || $('detailNote').value !== n) {
+            renderDetail();
+          }
+        }
+      } else {
+        // 正在查看的节点/子任务已被删除，才收起抽屉
+        hideDetail();
+      }
+    } else {
+      requestAnimationFrame(function () { fitView(); });
+    }
     return true;
   }
 
