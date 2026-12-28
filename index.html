@@ -32,7 +32,7 @@
 
   <meta name="format-detection" content="telephone=no" />
 
-  <link rel="stylesheet" href="css/style.css?v=20261224c">
+  <link rel="stylesheet" href="css/style.css?v=20261224d">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
 
@@ -5342,7 +5342,7 @@ input:focus, textarea:focus { outline: none; }
 
   <script src="https://cdn.jsdelivr.net/npm/qr-code-styling@1.6.0-rc.1/lib/qr-code-styling.js" async></script>
 
-  <script src="js/app.js?v=20261224c" defer></script>
+  <script src="js/app.js?v=20261224d" defer></script>
 
 <script>
 (function () {
@@ -5450,9 +5450,109 @@ input:focus, textarea:focus { outline: none; }
   var redoStack = [];
   var view = { tx: 0, ty: 0, s: 1 };
 
+  // ============ 云端实时同步 ============
+  var pendingPushTimer = null;
+  var seedingCloud = false;
+  var syncChannel = null;
+  try { if (typeof BroadcastChannel !== 'undefined') syncChannel = new BroadcastChannel('ving-mindmap-sync'); } catch (e) {}
+
+  function hasWsPermission() {
+    try { return !!sessionStorage.getItem('v_ing_ws_pwd'); } catch (e) { return false; }
+  }
+
+  function mindmapSig(d) {
+    try { return JSON.stringify({ c: d.currentPhaseId, p: d.phases }); } catch (e) { return ''; }
+  }
+
+  function snapshotForCloud() {
+    return { currentPhaseId: currentPhaseId, phases: db.phases, lastUpdated: db.lastUpdated || '' };
+  }
+
+  function pushCloud() {
+    pendingPushTimer = null;
+    if (!hasWsPermission()) return;
+    var data = window.__vingData;
+    if (!data) return;
+    db.currentPhaseId = currentPhaseId;
+    db.lastUpdated = new Date().toISOString();
+    try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+    data.mindmap = snapshotForCloud();
+    if (typeof window.__ghSave === 'function') window.__ghSave(data);
+    broadcastLocal();
+  }
+
+  function schedulePush(delay) {
+    if (!hasWsPermission()) return;
+    if (pendingPushTimer) clearTimeout(pendingPushTimer);
+    pendingPushTimer = setTimeout(pushCloud, delay == null ? 600 : delay);
+  }
+
+  function broadcastLocal() {
+    var payload = snapshotForCloud();
+    try { if (syncChannel) syncChannel.postMessage({ type: 'mindmap', payload: payload }); } catch (e) {}
+  }
+
+  // 应用来自云端 / 其他标签页的数据
+  function applyRemote(remote) {
+    if (!remote || !Array.isArray(remote.phases) || !remote.phases.length) return false;
+    var ok = remote.phases.every(function (p) { return p && p.id && Array.isArray(p.nodes); });
+    if (!ok) return false;
+    if (mindmapSig(remote) === mindmapSig(db)) {
+      if (remote.lastUpdated && remote.lastUpdated !== db.lastUpdated) {
+        db.lastUpdated = remote.lastUpdated;
+        try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+      }
+      return false;
+    }
+    if (pendingPushTimer) return false; // 本地编辑尚未推送，避免被远端覆盖
+
+    db = {
+      currentPhaseId: remote.currentPhaseId,
+      phases: remote.phases,
+      lastUpdated: remote.lastUpdated || db.lastUpdated || ''
+    };
+    if (!db.phases.some(function (p) { return p.id === db.currentPhaseId; })) {
+      db.currentPhaseId = db.phases[0].id;
+    }
+    currentPhaseId = db.currentPhaseId;
+    try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+    clearHistory();
+    if (!detailView.hidden) hideDetail();
+    renderPhaseTabs();
+    renderCanvas();
+    requestAnimationFrame(function () { fitView(); });
+    return true;
+  }
+
+  if (syncChannel) {
+    syncChannel.onmessage = function (e) {
+      if (e.data && e.data.type === 'mindmap' && e.data.payload) applyRemote(e.data.payload);
+    };
+  }
+  // 同浏览器其他标签页兜底（BroadcastChannel 不可用时）
+  window.addEventListener('storage', function (e) {
+    if (e.key !== DB_KEY || !e.newValue) return;
+    try { applyRemote(JSON.parse(e.newValue)); } catch (err) {}
+  });
+
+  // app.js 应用远端数据时调用
+  window.__renderMindmap = function (remote) {
+    if (remote) { applyRemote(remote); return; }
+    // 云端还没有影视创作数据：把本地已有数据首次同步上去（仅在已解锁工作台时）
+    if (seedingCloud) return;
+    seedingCloud = true;
+    try {
+      var hasLocal = false;
+      try { hasLocal = !!localStorage.getItem(DB_KEY); } catch (e) {}
+      if (hasLocal && hasWsPermission()) schedulePush(800);
+    } catch (e) {}
+  };
+
   function save() {
     db.currentPhaseId = currentPhaseId;
+    db.lastUpdated = new Date().toISOString();
     try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+    schedulePush(600);
   }
 
   function currentPhase() {
@@ -6275,6 +6375,15 @@ input:focus, textarea:focus { outline: none; }
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(function () { fitView(); }).observe(host);
   }
+
+  // 实时同步：影视创作面板可见时，每 5 秒检查一次云端更新
+  setInterval(function () {
+    if (document.hidden) return;
+    var sbPanel = document.getElementById('ws-panel-storyboard');
+    if (!sbPanel || !sbPanel.classList.contains('ws-panel-active')) return;
+    if (!document.querySelector('.sb-view-active[data-sb-pane="mm"]')) return;
+    if (typeof window.__ghCheckNow === 'function') window.__ghCheckNow();
+  }, 5000);
 })();
 
 })();
