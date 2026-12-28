@@ -469,6 +469,17 @@
       }
     }
 
+    // 影视创作心智图（实时同步）
+    if(window.__renderMindmap){
+      if(data.mindmap){
+        if(_hasChanged('mindmap', data.mindmap)){
+          window.__renderMindmap(data.mindmap);
+        }
+      } else {
+        window.__renderMindmap(null);
+      }
+    }
+
     // 零小跑智能体
     if(data.lingxiaopaoAgent){
       if(_hasChanged('lingxiaopaoAgent', data.lingxiaopaoAgent)){
@@ -737,6 +748,7 @@
       if(data.operationLog) _lastAppliedSignatures.operationLog = _getDataSignature(data.operationLog);
       if(data.kanbanTasks) _lastAppliedSignatures.kanbanTasks = _getDataSignature(data.kanbanTasks);
       if(data.storyboardProjects) _lastAppliedSignatures.storyboardProjects = _getDataSignature(data.storyboardProjects);
+      if(data.mindmap) _lastAppliedSignatures.mindmap = _getDataSignature(data.mindmap);
       if(data.lingxiaopaoAgent) _lastAppliedSignatures.lingxiaopaoAgent = _getDataSignature(data.lingxiaopaoAgent);
       if(data.vmiAgent) _lastAppliedSignatures.vmiAgent = _getDataSignature(data.vmiAgent);
       if(data.cgAgent) _lastAppliedSignatures.cgAgent = _getDataSignature(data.cgAgent);
@@ -1959,6 +1971,8 @@
     if(view==='mm'){
       // 心智图从隐藏切到显示后需要重算尺寸
       setTimeout(function(){ try{ window.dispatchEvent(new Event('resize')); }catch(e){} }, 80);
+      // 切到影视创作时立即拉一次云端数据，保证看到最新内容
+      if(typeof window.__ghCheckNow === 'function') setTimeout(window.__ghCheckNow, 60);
     }
   }
   if(wsSubTabs){
@@ -6177,6 +6191,10 @@
 
   // Expose save function and sync status for storyboard module
   window.__ghSave = ghSave;
+  window.__ghCheckNow = function(){
+    if(!_isOnline || _saveInProgress || document.hidden) return;
+    ghLoad({ background: true }).catch(function(){});
+  };
   try{ Object.defineProperty(window,'__ghSyncStatus',{get:function(){return ghSyncStatus;}}); }catch(e){ window.__ghSyncStatus = ghSyncStatus; }
 
   /* ===== 久坐提醒（仅工作台） ===== */
