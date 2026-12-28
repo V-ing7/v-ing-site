@@ -32,7 +32,7 @@
 
   <meta name="format-detection" content="telephone=no" />
 
-  <link rel="stylesheet" href="css/style.css?v=20261224d">
+  <link rel="stylesheet" href="css/style.css?v=20261228a">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
 
@@ -5342,7 +5342,7 @@ input:focus, textarea:focus { outline: none; }
 
   <script src="https://cdn.jsdelivr.net/npm/qr-code-styling@1.6.0-rc.1/lib/qr-code-styling.js" async></script>
 
-  <script src="js/app.js?v=20261224d" defer></script>
+  <script src="js/app.js?v=20261228a" defer></script>
 
 <script>
 (function () {
@@ -5505,6 +5505,10 @@ input:focus, textarea:focus { outline: none; }
       return false;
     }
     if (pendingPushTimer) return false; // 本地编辑尚未推送，避免被远端覆盖
+    if (remote.lastUpdated && db.lastUpdated && remote.lastUpdated < db.lastUpdated) {
+      schedulePush(300); // 本地比远端更新（如刚保存还在上传中），重新推送本地
+      return false;
+    }
 
     db = {
       currentPhaseId: remote.currentPhaseId,
@@ -5516,6 +5520,8 @@ input:focus, textarea:focus { outline: none; }
     }
     currentPhaseId = db.currentPhaseId;
     try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+    // 同步内存数据，避免后续保存把旧 mindmap 写回云端
+    if (window.__vingData) window.__vingData.mindmap = snapshotForCloud();
     clearHistory();
     if (!detailView.hidden) hideDetail();
     renderPhaseTabs();
@@ -5535,17 +5541,18 @@ input:focus, textarea:focus { outline: none; }
     try { applyRemote(JSON.parse(e.newValue)); } catch (err) {}
   });
 
-  // app.js 应用远端数据时调用
+  // 返回是否应用了远端数据
   window.__renderMindmap = function (remote) {
-    if (remote) { applyRemote(remote); return; }
+    if (remote) return applyRemote(remote);
     // 云端还没有影视创作数据：把本地已有数据首次同步上去（仅在已解锁工作台时）
-    if (seedingCloud) return;
+    if (seedingCloud) return false;
     seedingCloud = true;
     try {
       var hasLocal = false;
       try { hasLocal = !!localStorage.getItem(DB_KEY); } catch (e) {}
       if (hasLocal && hasWsPermission()) schedulePush(800);
     } catch (e) {}
+    return false;
   };
 
   function save() {
@@ -6116,6 +6123,35 @@ input:focus, textarea:focus { outline: none; }
     save();
   }
 
+  // 输入时实时保存（300ms 防抖），不用点「保存」也能同步到云端和其他设备
+  var liveDetailTimer = null;
+  function liveDetailSave() {
+    liveDetailTimer = null;
+    if (!detailCtx) return;
+    var phase = currentPhase();
+    var title = $('detailTitle').value.trim();
+    var note = $('detailNote').value;
+    if (detailCtx.type === 'hub') {
+      if (title) phase.centerTitle = title;
+    } else if (detailCtx.type === 'node') {
+      if (title) detailCtx.node.title = title;
+      detailCtx.node.note = note;
+    } else if (detailCtx.type === 'item') {
+      if (title) detailCtx.item.title = title;
+      detailCtx.item.note = note;
+    }
+    save();
+    renderCanvas();
+  }
+  ['detailTitle', 'detailNote'].forEach(function (id) {
+    var el = $(id);
+    if (!el) return;
+    el.addEventListener('input', function () {
+      if (liveDetailTimer) clearTimeout(liveDetailTimer);
+      liveDetailTimer = setTimeout(liveDetailSave, 300);
+    });
+  });
+
   // ============ 按钮事件 ============
   $('backOverviewBtn').addEventListener('click', function () {
     if (detailCtx && detailCtx.type === 'item') {
@@ -6376,14 +6412,14 @@ input:focus, textarea:focus { outline: none; }
     new ResizeObserver(function () { fitView(); }).observe(host);
   }
 
-  // 实时同步：影视创作面板可见时，每 5 秒检查一次云端更新
+  // 实时同步：影视创作面板可见时，每 4 秒检查一次云端更新
   setInterval(function () {
     if (document.hidden) return;
     var sbPanel = document.getElementById('ws-panel-storyboard');
     if (!sbPanel || !sbPanel.classList.contains('ws-panel-active')) return;
     if (!document.querySelector('.sb-view-active[data-sb-pane="mm"]')) return;
     if (typeof window.__ghCheckNow === 'function') window.__ghCheckNow();
-  }, 5000);
+  }, 4000);
 })();
 
 })();
