@@ -6191,9 +6191,19 @@
 
   // Expose save function and sync status for storyboard module
   window.__ghSave = ghSave;
+  // 影视创作心智图专用同步检查：直接拉取云端 mindmap，
+  // 不经过全局 ghLoad 的 lastUpdated / 编辑模式判断，确保实时生效
   window.__ghCheckNow = function(){
     if(!_isOnline || _saveInProgress || document.hidden) return;
-    ghLoad({ background: true }).catch(function(){});
+    fetchWithTimeout(WORKER_API + '/api/v-ing-data?t=' + Date.now(), {}, 6000)
+      .then(function(res){ return res.ok ? res.json() : null; })
+      .then(function(json){
+        var mm = json && json.data && json.data.mindmap;
+        if(mm && typeof window.__renderMindmap === 'function'){
+          window.__renderMindmap(mm);
+        }
+      })
+      .catch(function(){});
   };
   try{ Object.defineProperty(window,'__ghSyncStatus',{get:function(){return ghSyncStatus;}}); }catch(e){ window.__ghSyncStatus = ghSyncStatus; }
 
