@@ -2755,6 +2755,9 @@
   var AI_MAX_TOOL_ROUNDS=2;
   var AI_STREAMER_HISTORY=[];
   var AI_MAX_STREAMER_HISTORY=10;
+  // 影视创作（心智图）AI 修改快照，供 undo_mindmap_change 撤销
+  var AI_MINDMAP_HISTORY=[];
+  var AI_MAX_MINDMAP_HISTORY=10;
   // The user message of the current turn, kept for tool-call gating.
   var AI_USER_TURN_TEXT='';
   // clear_cache only runs when the user's own message contains one of these
@@ -2892,6 +2895,27 @@
         aiApplyStreamers(prev);
         return {ok:true,remaining:AI_STREAMER_HISTORY.length};
       }
+      if(name==='read_mindmap'){
+        if(!window.__mmAI||typeof window.__mmAI.read!=='function')return {ok:false,error:'mindmap_unavailable'};
+        return window.__mmAI.read({phase:args.phase,node:args.node,item:args.item});
+      }
+      if(name==='update_mindmap'){
+        if(!window.__mmAI||typeof window.__mmAI.update!=='function')return {ok:false,error:'mindmap_unavailable'};
+        var mmBefore=window.__mmAI.getState();
+        var mmRes=window.__mmAI.update(args);
+        if(mmRes&&mmRes.ok&&mmBefore){
+          AI_MINDMAP_HISTORY.push(mmBefore);
+          if(AI_MINDMAP_HISTORY.length>AI_MAX_MINDMAP_HISTORY)AI_MINDMAP_HISTORY.shift();
+        }
+        return mmRes;
+      }
+      if(name==='undo_mindmap_change'){
+        if(!window.__mmAI||typeof window.__mmAI.restore!=='function')return {ok:false,error:'mindmap_unavailable'};
+        if(!AI_MINDMAP_HISTORY.length)return {ok:false,error:'no_history'};
+        var mmPrev=AI_MINDMAP_HISTORY.pop();
+        var mmUndo=window.__mmAI.restore(mmPrev);
+        return (mmUndo&&mmUndo.ok)?{ok:true,remaining:AI_MINDMAP_HISTORY.length}:mmUndo||{ok:false,error:'restore_failed'};
+      }
       if(name==='clear_cache'){
         // Hard gate: the model occasionally fires this tool spuriously (e.g.
         // on "update the data"), wiping SW/Cache Storage and reloading in the
@@ -2932,12 +2956,28 @@
 
   function aiPageState(){
     var tabBtn=document.querySelector('.seg-btn.active');
+    var mmState=null;
+    try{
+      var mm=null;
+      if(window.__mmAI&&typeof window.__mmAI.getState==='function')mm=window.__mmAI.getState();
+      else if(window.__vingData&&window.__vingData.mindmap)mm=window.__vingData.mindmap;
+      if(mm&&Array.isArray(mm.phases)&&mm.phases.length){
+        var cur=mm.phases.filter(function(p){return p&&p.id===mm.currentPhaseId;})[0]||mm.phases[0];
+        mmState={
+          currentPhase:cur?(cur.name||cur.centerTitle||''):'',
+          phases:mm.phases.map(function(p){
+            return {name:(p&&p.name)||'',centerTitle:(p&&p.centerTitle)||'',nodes:((p&&p.nodes)||[]).map(function(n){return (n&&n.title)||'';})};
+          })
+        };
+      }
+    }catch(e){}
     return {
       view:(typeof currentView==='string'?currentView:''),
       tab:tabBtn?tabBtn.getAttribute('data-ws-tab'):'',
       theme:html.getAttribute('data-theme')||'dark',
       lang:lang,
-      streamers:streamerData||{}
+      streamers:streamerData||{},
+      mindmap:mmState
     };
   }
 
@@ -2955,6 +2995,9 @@
       return '已更新主播日报';
     }
     if(name==='undo_streamer_change')return '已撤销，还可撤销 '+result.remaining+' 次';
+    if(name==='read_mindmap')return '已读取影视创作内容';
+    if(name==='update_mindmap')return result.summary||('已更新影视创作'+(result.action?'（'+result.action+'）':''));
+    if(name==='undo_mindmap_change')return '已撤销影视创作修改，还可撤销 '+(result.remaining!=null?result.remaining:0)+' 次';
     if(name==='clear_cache')return '正在清理缓存并刷新页面…';
     return '已执行 '+name;
   }
