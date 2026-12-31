@@ -44,6 +44,11 @@ const DEFAULT_SYSTEM_PROMPT_WITH_TOOLS = DEFAULT_SYSTEM_PROMPT +
   ' 你还可以直接操作网站界面：切换页面、切换工作台标签、切换深浅主题、切换中英文、滚动页面，以及修改主播日报（更新拍摄/剪辑数量、修改主播名字、新增或删除主播）。' +
   '当用户的要求属于这些操作时，必须先调用对应的工具，再简短说明结果；不要在没有调用工具的情况下声称已经完成操作。' +
   '主播日报位于「工作台 → 日报」标签页，修改后会自动保存。' +
+  '你已联动「工作台 → 影视创作」的心智图（期数 → 环节节点 → 子任务，子任务带备注/脚本全文，修改自动同步云端）：' +
+  '用 read_mindmap 读取现状（不传参看总览；传 phase 看某期；传 phase+node 看该环节所有子任务及备注全文；再传 item 看单个子任务）；' +
+  '用 update_mindmap 新增/修改/删除期数、环节、子任务（action 支持 add_phase、update_phase、delete_phase、add_node、update_node、delete_node、add_item、update_item、delete_item，title 是新标题，note 是完整备注，phase 默认当前期）；' +
+  '用 undo_mindmap_change 撤销最近一次对影视创作的修改。' +
+  '用户让你写脚本、章节、分镜、拍摄地点、空镜头等「放进影视创作 / 写进脚本分镜 / 写进篇章 / 改某章备注」这类请求时，先 read_mindmap 看现状（注意保留已有内容的格式与原文），再 update_mindmap 写入，不要只在聊天里回复而不写入；写入后简短汇报改了什么。' +
   '另外，仅当用户明确要求清理缓存或刷新页面（如说「清理缓存」「清除缓存」「清缓存」「刷新缓存」「刷新页面」「加载最新版本」）时才调用 clear_cache 工具。用户说「更新一下」「更新数据」「保存」「修改内容」等普通请求时绝对不要调用 clear_cache——那会清缓存刷新页面，打断他正在做的事。';
 
 const VIEWS = ['home', 'about', 'works', 'links', 'workspace', 'contact'];
@@ -72,6 +77,23 @@ function buildPageStateLine(state, toolsEnabled) {
       .map(([k, v]) => `${v.name || k}（拍摄 ${v.shoot ?? '?'} / 剪辑 ${v.edit ?? '?'}）`)
       .join('、');
     line += '\n当前主播日报：' + list + '。';
+  }
+  if (state.mindmap && typeof state.mindmap === 'object') {
+    const mm = state.mindmap;
+    const phases = Array.isArray(mm.phases) ? mm.phases : [];
+    if (phases.length) {
+      const parts = phases.map((p, i) => {
+        const nm = (p && (p.name || p.centerTitle)) || ('第' + (i + 1) + '期');
+        const ct = (p && p.centerTitle && p.centerTitle !== nm) ? '（选题：' + p.centerTitle + '）' : '';
+        const nds = Array.isArray(p && p.nodes)
+          ? p.nodes.map(n => (n && n.title) || '').filter(Boolean).join('、')
+          : '';
+        return (i + 1) + '.' + nm + ct + (nds ? '［环节：' + nds + '］' : '');
+      });
+      line += '\n当前影视创作（工作台 → 影视创作）：' +
+        (mm.currentPhase ? '当前期=' + mm.currentPhase + '；' : '') +
+        parts.join('；') + '。需要读某期/某环节/子任务全文时请调用 read_mindmap。';
+    }
   }
   return line;
 }
@@ -180,6 +202,52 @@ const ALLOWED_TOOLS = [
     function: {
       name: 'undo_streamer_change',
       description: '撤销最近一次 AI 对主播日报的修改，最多可撤销 10 次。'
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_mindmap',
+      description: '读取工作台「影视创作」心智图内容（期数 → 环节节点 → 子任务，含标题与备注/脚本全文）。不传参数返回总览；只传 phase 返回该期环节与子任务标题；传 phase+node 返回该环节下所有子任务及备注全文；再传 item 返回单个子任务全文。',
+      parameters: {
+        type: 'object',
+        properties: {
+          phase: { type: 'string', description: '期数：名称（如「第一期」或选题名）或序号（1 起）；不传=当前期/总览' },
+          node: { type: 'string', description: '环节节点：名称（如「篇章」「脚本分镜」）或序号（1 起）' },
+          item: { type: 'string', description: '子任务：标题（或其开头部分，如「第一章」）或序号（1 起）' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_mindmap',
+      description: '修改工作台「影视创作」心智图（自动保存并同步云端）：新增/修改/删除期数、环节节点、子任务。修改前会自动记录快照，可用 undo_mindmap_change 撤销。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['add_phase', 'update_phase', 'delete_phase', 'add_node', 'update_node', 'delete_node', 'add_item', 'update_item', 'delete_item'],
+            description: 'add_phase 新增一期；update_phase 改期数名/选题；delete_phase 删一期；add_node 加环节；update_node 改环节标题/备注；delete_node 删环节；add_item 加子任务；update_item 改子任务标题/备注；delete_item 删子任务'
+          },
+          phase: { type: 'string', description: '目标期数：名称或序号（1 起）；不传=当前期' },
+          node: { type: 'string', description: '目标环节：名称或序号（1 起）；节点/子任务操作时必填' },
+          item: { type: 'string', description: '目标子任务：标题（或其开头部分）或序号（1 起）；update_item/delete_item 时必填' },
+          title: { type: 'string', description: '新建项的名称/标题，或 update 时的改后标题（期数名、环节名、子任务标题）' },
+          note: { type: 'string', description: '写入的完整备注/脚本内容（支持多行 \n）；update 时传空字符串可清空备注' },
+          centerTitle: { type: 'string', description: 'add_phase/update_phase 时该期中心选题标题' }
+        },
+        required: ['action']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'undo_mindmap_change',
+      description: '撤销最近一次 AI 对「影视创作」心智图的修改，最多可撤销 10 次。'
     }
   },
   {
@@ -300,7 +368,7 @@ function normalizePayload(body, cfg) {
         const name = tc.function.name;
         const args = typeof tc.function.arguments === 'string' ? tc.function.arguments : '{}';
         if (typeof name !== 'string' || !name || name.length > 64) return { error: 'Invalid tool call' };
-        if (args.length > 2000) return { error: 'Tool arguments too long' };
+        if (args.length > 12000) return { error: 'Tool arguments too long' };
         calls.push({ id: String(tc.id || ''), type: 'function', function: { name, arguments: args } });
       }
       const content = typeof item.content === 'string' ? item.content : '';

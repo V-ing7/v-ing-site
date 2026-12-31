@@ -32,7 +32,7 @@
 
   <meta name="format-detection" content="telephone=no" />
 
-  <link rel="stylesheet" href="css/style.css?v=20261228b">
+  <link rel="stylesheet" href="css/style.css?v=20261231a">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
 
@@ -5342,7 +5342,7 @@ input:focus, textarea:focus { outline: none; }
 
   <script src="https://cdn.jsdelivr.net/npm/qr-code-styling@1.6.0-rc.1/lib/qr-code-styling.js" async></script>
 
-  <script src="js/app.js?v=20261228b" defer></script>
+  <script src="js/app.js?v=20261231a" defer></script>
 
 <script>
 (function () {
@@ -5602,6 +5602,238 @@ input:focus, textarea:focus { outline: none; }
     } catch (e) {}
     return false;
   };
+
+  // ============ Vmi 智能体联动接口 ============
+  // 供 js/app.js 的 AI 工具调用：读取 / 修改 影视创作（心智图）数据，修改后照常保存并同步云端
+  window.__mmAI = (function () {
+    function clone(o) { try { return JSON.parse(JSON.stringify(o)); } catch (e) { return null; } }
+
+    function findPhase(ref) {
+      if (ref == null || String(ref).trim() === '') return null;
+      var s = String(ref).trim();
+      if (/^\d+$/.test(s)) {
+        var i = parseInt(s, 10);
+        if (i >= 1 && i <= db.phases.length) return db.phases[i - 1];
+      }
+      var p = db.phases.find(function (x) { return x.name === s || x.centerTitle === s; });
+      if (p) return p;
+      p = db.phases.find(function (x) { return (x.name || '').indexOf(s) >= 0 || (x.centerTitle || '').indexOf(s) >= 0; });
+      return p || null;
+    }
+    function findNode(phase, ref) {
+      if (!phase || ref == null || String(ref).trim() === '') return null;
+      var s = String(ref).trim();
+      if (/^\d+$/.test(s)) {
+        var i = parseInt(s, 10);
+        if (i >= 1 && i <= (phase.nodes || []).length) return phase.nodes[i - 1];
+      }
+      var n = (phase.nodes || []).find(function (x) { return x.title === s; });
+      if (n) return n;
+      n = (phase.nodes || []).find(function (x) { return (x.title || '').indexOf(s) >= 0; });
+      return n || null;
+    }
+    function findItem(node, ref) {
+      if (!node || ref == null || String(ref).trim() === '') return null;
+      var s = String(ref).trim();
+      if (/^\d+$/.test(s)) {
+        var i = parseInt(s, 10);
+        if (i >= 1 && i <= (node.items || []).length) return node.items[i - 1];
+      }
+      var it = (node.items || []).find(function (x) { return x.title === s; });
+      if (it) return it;
+      it = (node.items || []).find(function (x) { return (x.title || '').indexOf(s) >= 0; });
+      return it || null;
+    }
+
+    var MAX_READ = 4500;
+    function clip(s) {
+      s = String(s || '');
+      return s.length > MAX_READ ? s.slice(0, MAX_READ) + '\n…（内容过长已截断）' : s;
+    }
+
+    // 读取：不传参=总览；phase=该期环节与子任务标题；phase+node=该环节下所有子任务及备注全文；再传 item=单个子任务
+    function read(args) {
+      args = args || {};
+      var phase = null, node = null, item = null;
+      if (args.phase != null && String(args.phase).trim() !== '') {
+        phase = findPhase(args.phase);
+        if (!phase) return { ok: false, error: 'phase_not_found', hint: '没有找到该期数，可不传 phase 查看总览。' };
+      }
+      if (phase && args.node != null && String(args.node).trim() !== '') {
+        node = findNode(phase, args.node);
+        if (!node) return { ok: false, error: 'node_not_found', hint: '该期没有找到这个环节，可只传 phase 查看该期环节列表。' };
+      }
+      if (node && args.item != null && String(args.item).trim() !== '') {
+        item = findItem(node, args.item);
+        if (!item) return { ok: false, error: 'item_not_found', hint: '该环节没有找到这个子任务，可只传 phase+node 查看子任务列表。' };
+      }
+      if (item) {
+        return { ok: true, text: clip('【' + phase.name + ' · ' + node.title + ' · ' + item.title + '】\n备注：\n' + (item.note || '（空）')) };
+      }
+      if (node) {
+        var lines = ['【' + phase.name + '（选题：' + (phase.centerTitle || '') + '）· 环节「' + node.title + '」】', '环节备注：' + (node.note ? node.note : '（空）')];
+        (node.items || []).forEach(function (it, i) {
+          lines.push((i + 1) + '. ' + it.title + '（备注 ' + (it.note || '').length + ' 字）');
+          if (it.note) lines.push(it.note.split('\n').map(function (l) { return '   ' + l; }).join('\n'));
+        });
+        return { ok: true, text: clip(lines.join('\n')) };
+      }
+      if (phase) {
+        var pl = ['【' + phase.name + '（选题：' + (phase.centerTitle || '') + '）】' + (phase.id === currentPhaseId ? '（当前期）' : '')];
+        (phase.nodes || []).forEach(function (n, i) {
+          pl.push((i + 1) + '. ' + n.title + '（' + ((n.items || []).length) + ' 个子任务）');
+          (n.items || []).forEach(function (it, j) { pl.push('   ' + (j + 1) + '. ' + it.title + '（' + ((it.note || '').length) + ' 字）'); });
+        });
+        return { ok: true, text: clip(pl.join('\n')) };
+      }
+      var cur = currentPhase();
+      var ol = ['【影视创作 · 总览】当前期：' + cur.name + '｜' + (cur.centerTitle || '')];
+      db.phases.forEach(function (p, i) {
+        ol.push((i + 1) + '. ' + p.name + '（选题：' + (p.centerTitle || '') + '）' + (p.id === currentPhaseId ? '（当前期）' : ''));
+        (p.nodes || []).forEach(function (n, j) {
+          ol.push('   ' + (j + 1) + '. ' + n.title + '：' + ((n.items || []).map(function (it) { return it.title; }).join('；') || '（无子任务）'));
+        });
+      });
+      return { ok: true, text: clip(ol.join('\n')) };
+    }
+
+    // 修改后统一收尾：重绘、保存、推送云端；抽屉开着时把上下文重新映射到新对象
+    function refreshAfterChange(structural) {
+      clearHistory();
+      renderPhaseTabs();
+      renderCanvas();
+      if (!detailView.hidden) {
+        var keep = null;
+        if (detailCtx) {
+          if (detailCtx.type === 'hub') {
+            keep = { type: 'hub' };
+          } else {
+            var ph = currentPhase();
+            var nd = detailCtx.node ? (ph.nodes || []).find(function (n) { return n.id === detailCtx.node.id; }) : null;
+            if (nd) {
+              if (detailCtx.type === 'item') {
+                var it2 = (nd.items || []).find(function (x) { return x.id === detailCtx.item.id; });
+                keep = it2 ? { type: 'item', node: nd, item: it2 } : { type: 'node', node: nd };
+              } else {
+                keep = { type: 'node', node: nd };
+              }
+            }
+          }
+        }
+        if (keep) {
+          detailCtx = keep;
+          var ae = shadow.activeElement;
+          if (!(ae && (ae.id === 'detailTitle' || ae.id === 'detailNote'))) renderDetail();
+        } else {
+          detailCtx = null;
+          hideDetail();
+        }
+      }
+      save();
+      if (structural) requestAnimationFrame(function () { fitView(); });
+    }
+
+    function update(args) {
+      args = args || {};
+      var action = String(args.action || '');
+      var title = args.title != null ? String(args.title) : '';
+      var note = args.note != null ? String(args.note) : null;
+      var phase = null, node = null, item = null;
+
+      if (action === 'add_phase') {
+        var name = title.trim() || ('第' + cnNum(db.phases.length + 1) + '期');
+        var np = defaultPhase(name);
+        if (args.centerTitle != null && String(args.centerTitle).trim()) np.centerTitle = String(args.centerTitle).trim();
+        db.phases.push(np);
+        refreshAfterChange(true);
+        return { ok: true, action: action, summary: '已新增期数「' + np.name + '」' };
+      }
+
+      phase = (args.phase != null && String(args.phase).trim() !== '') ? findPhase(args.phase) : currentPhase();
+      if (!phase) return { ok: false, error: 'phase_not_found', hint: '没有找到该期数，先用 read_mindmap 查看总览。' };
+
+      if (action === 'update_phase') {
+        var chP = [];
+        if (title.trim()) { phase.name = title.trim(); chP.push('名称'); }
+        if (args.centerTitle != null && String(args.centerTitle).trim()) { phase.centerTitle = String(args.centerTitle).trim(); chP.push('选题'); }
+        if (!chP.length) return { ok: false, error: 'nothing_to_update', hint: '请提供 title（新期数名）或 centerTitle（新选题）。' };
+        refreshAfterChange(false);
+        return { ok: true, action: action, summary: '已更新期数「' + phase.name + '」的' + chP.join('、') };
+      }
+      if (action === 'delete_phase') {
+        if (db.phases.length <= 1) return { ok: false, error: 'cannot_delete_last_phase', hint: '至少保留一期。' };
+        db.phases.splice(db.phases.indexOf(phase), 1);
+        if (currentPhaseId === phase.id) currentPhaseId = db.phases[0].id;
+        refreshAfterChange(true);
+        return { ok: true, action: action, summary: '已删除期数「' + phase.name + '」' };
+      }
+      if (action === 'add_node') {
+        var maxY = 1200;
+        (phase.nodes || []).forEach(function (n) { if (typeof n.y === 'number' && n.y > maxY) maxY = n.y; });
+        node = { id: uid(), title: title.trim() || '新环节', note: note != null ? note : '', items: [], x: 2000, y: maxY + 160 };
+        phase.nodes = phase.nodes || [];
+        phase.nodes.push(node);
+        refreshAfterChange(true);
+        return { ok: true, action: action, summary: '已在「' + phase.name + '」新增环节「' + node.title + '」' };
+      }
+
+      if (action === 'update_node' || action === 'delete_node' || action === 'add_item' || action === 'update_item' || action === 'delete_item') {
+        node = findNode(phase, args.node);
+        if (!node) return { ok: false, error: 'node_not_found', hint: '没有找到该环节，先用 read_mindmap 查看该期环节列表。' };
+        if (action === 'update_node') {
+          var chN = [];
+          if (title.trim()) { node.title = title.trim(); chN.push('标题'); }
+          if (note != null) { node.note = note; chN.push('备注'); }
+          if (!chN.length) return { ok: false, error: 'nothing_to_update', hint: '请提供 title 或 note。' };
+          refreshAfterChange(false);
+          return { ok: true, action: action, summary: '已更新环节「' + node.title + '」的' + chN.join('、') };
+        }
+        if (action === 'delete_node') {
+          phase.nodes.splice(phase.nodes.indexOf(node), 1);
+          refreshAfterChange(true);
+          return { ok: true, action: action, summary: '已删除环节「' + node.title + '」' };
+        }
+        if (action === 'add_item') {
+          if (!title.trim()) return { ok: false, error: 'missing_title', hint: '请用 title 提供新子任务的标题。' };
+          item = { id: uid(), title: title.trim(), note: note != null ? note : '' };
+          node.items = node.items || [];
+          node.items.push(item);
+          refreshAfterChange(false);
+          return { ok: true, action: action, summary: '已在「' + phase.name + ' · ' + node.title + '」新增子任务「' + item.title + '」' };
+        }
+        item = findItem(node, args.item);
+        if (!item) return { ok: false, error: 'item_not_found', hint: '没有找到该子任务，先用 read_mindmap 查看该环节子任务列表。' };
+        if (action === 'update_item') {
+          var chI = [];
+          if (title.trim()) { item.title = title.trim(); chI.push('标题'); }
+          if (note != null) { item.note = note; chI.push('备注'); }
+          if (!chI.length) return { ok: false, error: 'nothing_to_update', hint: '请提供 title 或 note（note 传空字符串可清空）。' };
+          refreshAfterChange(false);
+          return { ok: true, action: action, summary: '已更新「' + node.title + ' · ' + item.title + '」的' + chI.join('、') + '（备注 ' + (item.note || '').length + ' 字）' };
+        }
+        if (action === 'delete_item') {
+          node.items = (node.items || []).filter(function (x) { return x.id !== item.id; });
+          refreshAfterChange(false);
+          return { ok: true, action: action, summary: '已删除子任务「' + item.title + '」' };
+        }
+      }
+      return { ok: false, error: 'invalid_action', hint: '支持：add_phase / update_phase / delete_phase / add_node / update_node / delete_node / add_item / update_item / delete_item' };
+    }
+
+    function getState() { return clone({ currentPhaseId: currentPhaseId, phases: db.phases }); }
+
+    function restore(snap) {
+      if (!snap || !Array.isArray(snap.phases) || !snap.phases.length) return { ok: false, error: 'invalid_snapshot' };
+      db.phases = snap.phases;
+      db.currentPhaseId = snap.currentPhaseId || snap.phases[0].id;
+      if (!db.phases.some(function (p) { return p.id === db.currentPhaseId; })) db.currentPhaseId = db.phases[0].id;
+      currentPhaseId = db.currentPhaseId;
+      refreshAfterChange(true);
+      return { ok: true, summary: '已撤销上一次影视创作修改' };
+    }
+
+    return { getState: getState, read: read, update: update, restore: restore };
+  })();
 
   function save() {
     db.currentPhaseId = currentPhaseId;
