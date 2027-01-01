@@ -2043,6 +2043,8 @@
   var wsChatHint=document.getElementById('wsChatHint');
   var vmiKeyStatus=document.getElementById('vmiKeyStatus');
   var vmiKeyInput=document.getElementById('vmiKeyInput');
+  var vmiBaseUrlInput=document.getElementById('vmiBaseUrlInput');
+  var vmiModelInput=document.getElementById('vmiModelInput');
   var vmiKeySave=document.getElementById('vmiKeySave');
   var vmiKeyClear=document.getElementById('vmiKeyClear');
   var vmiVoiceStatus=document.getElementById('vmiVoiceStatus');
@@ -2340,6 +2342,12 @@
     if(!vmiKeyStatus)return;
     var zh=lang==='zh';
     var label=aiProviderLabel();
+    var extra='';
+    if(d){
+      if(d.model)extra+=(zh?' · 模型 ':' · model ')+d.model;
+      if(d.baseUrl)extra+=(zh?' · 接口 ':' · URL ')+d.baseUrl;
+      else if(d.defaultBaseUrl)extra+=(zh?' · 官方接口':' · official API');
+    }
     if(!d||!d.hasKey){
       vmiSetStatus(zh?'当前（'+label+'）：尚未配置 Key，Vmi 无法回复。':'Current ('+label+'): no key configured, Vmi cannot reply.','error');
       return;
@@ -2353,13 +2361,22 @@
     var mid=d.source==='custom'
       ? (zh?'自定义 Key':'custom key')
       : (zh?'环境变量 Key':'environment key');
-    vmiSetStatus((prefix?prefix+' ':'')+(zh?'当前（'+label+'）：使用':'Current ('+label+'): using')+' '+mid+'（'+d.masked+'）'+when,'ok');
+    vmiSetStatus((prefix?prefix+' ':'')+(zh?'当前（'+label+'）：使用':'Current ('+label+'): using')+' '+mid+'（'+d.masked+'）'+extra+when,'ok');
+  }
+
+  function vmiFillConfigInputs(d){
+    if(!d)return;
+    try{
+      if(vmiBaseUrlInput&&document.activeElement!==vmiBaseUrlInput)vmiBaseUrlInput.value=d.baseUrl||'';
+      if(vmiModelInput&&document.activeElement!==vmiModelInput)vmiModelInput.value=d.customModel||'';
+    }catch(e){}
   }
 
   function vmiLoadKeyStatus(){
     if(!vmiKeyStatus)return;
     vmiSetStatus(lang==='zh'?'正在读取…':'Loading…','');
     vmiConfigRequest('GET','').then(function(d){
+      vmiFillConfigInputs(d);
       vmiRenderKeyStatus(d);
     }).catch(function(err){
       var auth=err&&err.message==='auth';
@@ -2372,19 +2389,28 @@
   function vmiSaveKey(){
     if(!vmiKeyInput)return;
     var key=(vmiKeyInput.value||'').trim();
-    if(key.length<8){
+    var base=(vmiBaseUrlInput?(vmiBaseUrlInput.value||''):'').trim();
+    var model=(vmiModelInput?(vmiModelInput.value||''):'').trim();
+    if(key && key.length<8){
       vmiSetStatus(lang==='zh'?'请输入完整的 API Key。':'Enter a complete API key.','error');
       return;
     }
+    if(base && !/^https:\/\/[^\s]+$/i.test(base)){
+      vmiSetStatus(lang==='zh'?'接口地址需以 https:// 开头的完整网址（如 https://www.678api.ai/v1）。':'Base URL must be a full https:// URL (e.g. https://www.678api.ai/v1).','error');
+      return;
+    }
     vmiSetStatus(lang==='zh'?'正在保存…':'Saving…','');
-    vmiConfigRequest('POST',{apiKey:key,provider:aiProvider}).then(function(d){
-      vmiKeyInput.value='';
+    var payload={provider:aiProvider,baseUrl:base,model:model};
+    if(key)payload.apiKey=key;
+    vmiConfigRequest('POST',payload).then(function(d){
+      if(vmiKeyInput)vmiKeyInput.value='';
+      vmiFillConfigInputs(d);
       vmiRenderKeyStatus(d,lang==='zh'?'已保存。':'Saved.');
     }).catch(function(err){
       var auth=err&&err.message==='auth';
       vmiSetStatus(auth
         ? (lang==='zh'?'密码已失效，请重新解锁。':'Session expired. Unlock again.')
-        : (lang==='zh'?'保存失败，请检查 Key 后重试。':'Save failed. Check the key and retry.'),'error');
+        : (lang==='zh'?'保存失败，请检查 Key、接口地址和模型后重试。':'Save failed. Check the key, base URL and model.'),'error');
     });
   }
 

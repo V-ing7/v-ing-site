@@ -9,12 +9,18 @@
 const SETTINGS_TABLE = 'app_settings';
 export const AI_KEY_SETTING = 'deepseek_api_key';
 export const OPENAI_KEY_SETTING = 'openai_api_key';
+export const DEEPSEEK_BASE_URL_SETTING = 'deepseek_base_url';
+export const OPENAI_BASE_URL_SETTING = 'openai_base_url';
+export const DEEPSEEK_MODEL_SETTING = 'deepseek_model';
+export const OPENAI_MODEL_SETTING = 'openai_model';
 
 // 对话服务商。两边都是 OpenAI 兼容接口，只有地址、Key 位置与模型白名单不同。
 export const AI_PROVIDERS = {
   deepseek: {
     label: 'DeepSeek',
     setting: AI_KEY_SETTING,
+    baseUrlSetting: DEEPSEEK_BASE_URL_SETTING,
+    modelSetting: DEEPSEEK_MODEL_SETTING,
     envKey: 'DEEPSEEK_API_KEY',
     url: 'https://api.deepseek.com/chat/completions',
     defaultModel: 'deepseek-chat',
@@ -23,6 +29,8 @@ export const AI_PROVIDERS = {
   openai: {
     label: 'GPT',
     setting: OPENAI_KEY_SETTING,
+    baseUrlSetting: OPENAI_BASE_URL_SETTING,
+    modelSetting: OPENAI_MODEL_SETTING,
     envKey: 'OPENAI_API_KEY',
     url: 'https://api.openai.com/v1/chat/completions',
     defaultModel: 'gpt-4o-mini',
@@ -115,6 +123,62 @@ export async function resolveProviderKey(env, provider) {
 // 兼容旧调用：不传 provider 时按 DeepSeek 处理。
 export async function resolveApiKey(env, provider) {
   return resolveProviderKey(env, provider);
+}
+
+// 把用户填写的接口地址（Base URL）转成 chat/completions 地址：
+//   https://xxx/v1            → https://xxx/v1/chat/completions
+//   https://xxx/v1/chat/completions → 原样
+//   https://xxx              → https://xxx/v1/chat/completions
+// 留空则使用官方默认地址。
+export function buildChatUrl(baseUrl, defaultUrl) {
+  const b = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!b) return defaultUrl;
+  if (/\/chat\/completions$/i.test(b)) return b;
+  if (/\/v\d+$/i.test(b)) return b + '/chat/completions';
+  return b + '/v1/chat/completions';
+}
+
+// 中转站（如 678API）的接口地址校验：仅允许 https 的公网域名，拒绝 localhost /
+// 内网地址 / IP 字面量 / 带账号密码的 URL，避免被用作 SSRF 探测。
+export function isValidBaseUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length > 200 || /\s/.test(s)) return false;
+  let u;
+  try { u = new URL(s); } catch (e) { return false; }
+  if (u.protocol !== 'https:') return false;
+  if (u.username || u.password) return false;
+  const host = (u.hostname || '').toLowerCase();
+  if (!host || host.indexOf('.') === -1) return false;
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
+  // 纯 IPv4 / IPv6 字面量一律拒绝（中转站都用域名）
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.indexOf(':') >= 0) return false;
+  return true;
+}
+
+export function isValidModelName(raw) {
+  return /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,63}$/.test(String(raw || '').trim());
+}
+
+// 读取某服务商的自定义接口地址与模型（可选），并给出最终请求地址与模型。
+export async function resolveProviderOptions(env, provider) {
+  const key = normalizeProvider(provider);
+  const cfg = AI_PROVIDERS[key];
+  let baseUrl = '';
+  let model = '';
+  if (env.DB) {
+    const rows = await Promise.all([
+      getSetting(env, cfg.baseUrlSetting),
+      getSetting(env, cfg.modelSetting)
+    ]);
+    if (rows[0] && rows[0].value) baseUrl = rows[0].value;
+    if (rows[1] && rows[1].value) model = rows[1].value;
+  }
+  return {
+    baseUrl,
+    model,
+    url: buildChatUrl(baseUrl, cfg.url),
+    effectiveModel: model || cfg.defaultModel
+  };
 }
 
 // Tencent Cloud TTS config. A pair stored in D1 wins over the environment;
