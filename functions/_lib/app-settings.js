@@ -140,6 +140,16 @@ export function buildChatUrl(baseUrl, defaultUrl) {
 
 // 中转站（如 678API）的接口地址校验：仅允许 https 的公网域名，拒绝 localhost /
 // 内网地址 / IP 字面量 / 带账号密码的 URL，避免被用作 SSRF 探测。
+// 模型列表接口地址：由 Base URL（或官方默认 chat 地址）推导 /models 地址。
+export function buildModelsUrl(baseUrl, defaultChatUrl) {
+  let b = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!b) b = String(defaultChatUrl || '').replace(/\/chat\/completions$/i, '');
+  b = b.replace(/\/chat\/completions$/i, '');
+  if (/\/models$/i.test(b)) return b;
+  if (/\/v\d+$/i.test(b)) return b + '/models';
+  return b + '/v1/models';
+}
+
 export function isValidBaseUrl(raw) {
   const s = String(raw || '').trim();
   if (!s || s.length > 200 || /\s/.test(s)) return false;
