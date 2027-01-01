@@ -422,28 +422,14 @@
       applyLang();
     }
 
-    // Streamers - only re-render if changed
-    if(data.streamers && unifiedPanel){
-      if(_hasChanged('streamers', data.streamers)){
-        streamerData = data.streamers;
-        initStreamerData();
-        Object.keys(data.streamers).forEach(function(key){
-          streamerData[key] = data.streamers[key];
-        });
-        initSubpageStreamers();
-        refreshAllVisuals(streamerData);
-        try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(streamerData)); }catch(e){}
-      }
-    }
-
-    // Report history (month archive) - init month selector
-    if(data.reportHistory && unifiedPanel && typeof initMonthSelector === 'function'){
-      if(_hasChanged('reportHistory', data.reportHistory)){
-        initMonthSelector();
-      }
-    } else if(unifiedPanel && typeof initMonthSelector === 'function'){
-      // Still init even if no history yet (shows "本月" only)
-      initMonthSelector();
+    // Streamers / 日报月份（每个月份独立存储在 reportHistory[YYYY-MM]）
+    if(unifiedPanel){
+      var _repMigrated = false;
+      try{ _repMigrated = reportEnsureModel(); }catch(e){ console.error('[V-ing] report model error:', e); }
+      try{ reportRenderSelectedMonth(); }catch(e){ console.error('[V-ing] report render error:', e); }
+      if(_repMigrated && typeof ghSave === 'function'){ try{ ghSave(window.__vingData); }catch(e){} }
+    } else if(data.streamers){
+      streamerData = data.streamers;
     }
 
     // Operation log
@@ -1202,7 +1188,14 @@
     var zhWd=['周日','周一','周二','周三','周四','周五','周六'][d.getDay()];
     var enWd=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()];
     var full=formatDate(d).full;
-    el.textContent=lang==='zh'?full+' '+zhWd:enWd+', '+full;
+    var base=lang==='zh'?full+' '+zhWd:enWd+', '+full;
+    var mLabel='';
+    try{
+      if(typeof reportLabel==='function' && typeof currentViewMonth==='string' && currentViewMonth){
+        mLabel=reportLabel(currentViewMonth);
+      }
+    }catch(e){}
+    el.textContent = mLabel ? (base + ' · ' + mLabel) : base;
   }
   function setLang(next){
     lang=next==='en'?'en':'zh';
@@ -2864,8 +2857,10 @@
   var AI_TABS=['plan','unified','storyboard','console','agent','card','settings'];
   var AI_TAB_LABELS={plan:'计划表',unified:'日报',storyboard:'影视创作',console:'指令',agent:'快捷工具',card:'名片',settings:'设置'};
   var AI_MAX_TOOL_ROUNDS=2;
-  var AI_STREAMER_HISTORY=[];
-  var AI_MAX_STREAMER_HISTORY=10;
+  // 日报（月份管理 + 主播数据）AI 修改快照，供 undo_report_change / undo_streamer_change 撤销
+  var AI_REPORT_HISTORY=[];
+  var AI_MAX_REPORT_HISTORY=12; // 至少保留最近 10 次操作快照
+  var AI_REPORT_TOOLS=['update_streamer','create_report_month','switch_report_month','get_report_months','copy_report_month','undo_report_change','undo_streamer_change'];
   // 影视创作（心智图）AI 修改快照，供 undo_mindmap_change 撤销
   var AI_MINDMAP_HISTORY=[];
   var AI_MAX_MINDMAP_HISTORY=10;
@@ -2886,47 +2881,65 @@
 
   function aiUpdateUndoButton(){
     if(!aiUndoBtn)return;
-    var count=AI_STREAMER_HISTORY.length;
+    var count=AI_REPORT_HISTORY.length;
     aiUndoBtn.disabled=count===0;
     aiUndoBtn.setAttribute('data-count',String(count));
     aiUndoBtn.textContent=(lang==='en'?'Undo':'撤销')+(count?' ('+count+')':'');
   }
-  function aiSnapshotStreamers(){
-    var snap={};
-    try{ snap=JSON.parse(JSON.stringify(streamerData||{})); }catch(e){}
-    AI_STREAMER_HISTORY.push(snap);
-    if(AI_STREAMER_HISTORY.length>AI_MAX_STREAMER_HISTORY)AI_STREAMER_HISTORY.shift();
+  function aiReportSnapshot(){
+    var data=window.__vingData||{};
+    AI_REPORT_HISTORY.push({
+      streamers: reportDeepCopy(streamerData||{}),
+      reportHistory: reportDeepCopy(data.reportHistory||{}),
+      reportMonthsInit: data.reportMonthsInit===true,
+      selected: currentViewMonth||''
+    });
+    if(AI_REPORT_HISTORY.length>AI_MAX_REPORT_HISTORY)AI_REPORT_HISTORY.shift();
     aiUpdateUndoButton();
   }
-  function aiFindStreamerKey(name){
-    var n=String(name||'').trim();
-    if(!n)return '';
-    var keys=Object.keys(streamerData||{});
-    for(var i=0;i<keys.length;i++){
-      if(streamerData[keys[i]].name===n)return keys[i];
+  function aiReportApplySnapshot(snap){
+    var data=window.__vingData||(window.__vingData={});
+    data.reportHistory=reportDeepCopy(snap.reportHistory||{});
+    data.streamers=reportDeepCopy(snap.streamers||{});
+    data.reportMonthsInit = snap.reportMonthsInit===true;
+    currentViewMonth=snap.selected||'';
+    data.lastUpdated=new Date().toISOString();
+    if(unifiedPanel && typeof reportRenderSelectedMonth==='function'){
+      reportRenderSelectedMonth();
+    }else{
+      streamerData=data.streamers||{};
     }
-    return '';
+    if(typeof ghSave==='function')ghSave(data);
+    aiUpdateUndoButton();
+    return true;
   }
-  function aiNextStreamerKey(){
-    var max=-1;
-    Object.keys(streamerData||{}).forEach(function(k){
-      var m=k.match(/^streamer_(\d+)$/);
-      if(m)max=Math.max(max,parseInt(m[1],10));
-    });
-    return 'streamer_'+(max+1);
+  // 把当前 streamerData 写入当前选中月份（reportHistory）并镜像到顶层 streamers
+  function aiCommitSelectedMonth(syncCloud){
+    var data=window.__vingData;
+    if(!data)return;
+    var hist=typeof reportHistory==='function'?reportHistory():null;
+    var entry=hist?hist[currentViewMonth]:null;
+    if(entry && typeof entry==='object'){
+      entry.streamers=streamerData||{};
+      entry.updatedAt=new Date().toISOString();
+    }
+    data.streamers=streamerData||{};
+    data.lastUpdated=new Date().toISOString();
+    if(syncCloud!==false && typeof ghSave==='function')ghSave(data);
   }
   function aiApplyStreamers(newData){
     streamerData=newData||{};
-    if(window.__vingData)window.__vingData.streamers=streamerData;
+    aiCommitSelectedMonth(true);
     refreshAllVisuals(streamerData);
     try{ localStorage.setItem('ving-unified-report-data',JSON.stringify(streamerData)); }catch(e){}
-    if(window.__vingData)ghSave(window.__vingData);
     aiUpdateUndoButton();
   }
 
   function aiRunTool(name,rawArgs,userText){
     var args={};
     try{ args=JSON.parse(rawArgs||'{}')||{}; }catch(e){ return {ok:false,error:'invalid_arguments'}; }
+    // 权限校验：日报类工具必须处于已解锁工作台（携带工作台密码）的会话中
+    if(AI_REPORT_TOOLS.indexOf(name)>=0 && !_getWsPassword())return {ok:false,error:'auth_required'};
     try{
       if(name==='navigate'){
         var v=String(args.view||'');
@@ -2964,47 +2977,198 @@
         var action=String(args.action||'');
         var nm=String(args.name||'').trim();
         if(!nm)return {ok:false,error:'missing_name'};
-        aiSnapshotStreamers();
+        // 目标月份：默认当前选中月份，可用 month 指定（YYYY-MM / prev / next / current）
+        var targetKey=String(args.month||'').trim();
+        if(targetKey){
+          if(targetKey==='prev')targetKey=reportShiftKey(currentViewMonth,-1);
+          else if(targetKey==='next')targetKey=reportShiftKey(currentViewMonth,1);
+          else if(targetKey==='current')targetKey=currentViewMonth;
+          else {
+            var mArg=targetKey.match(/^(\d{4})[-/.](\d{1,2})$/);
+            if(!mArg)return {ok:false,error:'invalid_month'};
+            targetKey=mArg[1]+'-'+reportPad2(parseInt(mArg[2],10));
+          }
+        }else{
+          targetKey=currentViewMonth;
+        }
+        var tEntry=reportEntryOf(targetKey);
+        if(!tEntry)return {ok:false,error:'month_not_found',month:targetKey,available:reportMonths()};
+        if(tEntry.editable!==true)return {ok:false,error:'month_readonly',month:targetKey};
+        var tData=tEntry.streamers;
+        var foundKey='';
+        Object.keys(tData).forEach(function(k){
+          if(!foundKey && tData[k] && tData[k].name===nm)foundKey=k;
+        });
         if(action==='set_count'){
           var field=String(args.field||'');
           if(field!=='shoot'&&field!=='edit')return {ok:false,error:'invalid_field'};
           if(typeof args.value!=='number'||args.value<0)return {ok:false,error:'invalid_value'};
-          var key=aiFindStreamerKey(nm);
-          if(!key)return {ok:false,error:'streamer_not_found'};
-          streamerData[key][field]=Math.floor(args.value);
-          aiApplyStreamers(streamerData);
-          return {ok:true,action:'set_count',name:nm,field:field,value:streamerData[key][field]};
+          if(!foundKey)return {ok:false,error:'streamer_not_found'};
+          aiReportSnapshot();
+          tData[foundKey][field]=Math.floor(args.value);
+          aiReportAfterMonthChange(targetKey);
+          return {ok:true,action:'set_count',month:targetKey,name:nm,field:field,value:tData[foundKey][field],remaining:AI_REPORT_HISTORY.length};
         }
         if(action==='rename'){
           var newName=String(args.newName||'').trim();
           if(!newName)return {ok:false,error:'missing_new_name'};
-          var key=aiFindStreamerKey(nm);
-          if(!key)return {ok:false,error:'streamer_not_found'};
-          streamerData[key].name=newName;
-          aiApplyStreamers(streamerData);
-          return {ok:true,action:'rename',oldName:nm,newName:newName};
+          if(!foundKey)return {ok:false,error:'streamer_not_found'};
+          aiReportSnapshot();
+          tData[foundKey].name=newName;
+          aiReportAfterMonthChange(targetKey);
+          return {ok:true,action:'rename',month:targetKey,oldName:nm,newName:newName,remaining:AI_REPORT_HISTORY.length};
         }
         if(action==='add'){
-          if(aiFindStreamerKey(nm))return {ok:false,error:'streamer_exists'};
-          var newKey=aiNextStreamerKey();
-          streamerData[newKey]={name:nm,shoot:0,edit:0};
-          aiApplyStreamers(streamerData);
-          return {ok:true,action:'add',name:nm,key:newKey};
+          if(foundKey)return {ok:false,error:'streamer_exists'};
+          aiReportSnapshot();
+          var maxIdx=-1;
+          Object.keys(tData).forEach(function(k){
+            var mm=k.match(/^streamer_(\d+)$/);
+            if(mm)maxIdx=Math.max(maxIdx,parseInt(mm[1],10));
+          });
+          var nk='streamer_'+(maxIdx+1);
+          tData[nk]={name:nm,shoot:0,edit:0};
+          aiReportAfterMonthChange(targetKey);
+          return {ok:true,action:'add',month:targetKey,name:nm,key:nk,remaining:AI_REPORT_HISTORY.length};
         }
         if(action==='remove'){
-          var key=aiFindStreamerKey(nm);
-          if(!key)return {ok:false,error:'streamer_not_found'};
-          delete streamerData[key];
-          aiApplyStreamers(streamerData);
-          return {ok:true,action:'remove',name:nm};
+          if(!foundKey)return {ok:false,error:'streamer_not_found'};
+          aiReportSnapshot();
+          delete tData[foundKey];
+          aiReportAfterMonthChange(targetKey);
+          return {ok:true,action:'remove',month:targetKey,name:nm,remaining:AI_REPORT_HISTORY.length};
         }
         return {ok:false,error:'invalid_action'};
       }
-      if(name==='undo_streamer_change'){
-        if(!AI_STREAMER_HISTORY.length)return {ok:false,error:'no_history'};
-        var prev=AI_STREAMER_HISTORY.pop();
-        aiApplyStreamers(prev);
-        return {ok:true,remaining:AI_STREAMER_HISTORY.length};
+      if(name==='create_report_month'){
+        var cy=parseInt(args.year,10), cm=parseInt(args.month,10);
+        if(!(cy>=2000&&cy<=2100)||!(cm>=1&&cm<=12))return {ok:false,error:'invalid_year_month'};
+        var cKey=reportKeyOf(cy,cm);
+        var cHist=reportHistory();
+        if(cHist[cKey]&&cHist[cKey].streamers)return {ok:false,error:'month_exists',month:cKey,label:reportLabel(cKey)};
+        var inherit=reportInheritSource(cKey);
+        var baseStreamers=inherit?inherit.streamers:(streamerData||{});
+        var createdList=reportZeroedStreamers(baseStreamers);
+        aiReportSnapshot();
+        var nowIso=new Date().toISOString();
+        cHist[cKey]={streamers:createdList,editable:true,createdAt:nowIso,updatedAt:nowIso};
+        if(window.__vingData){
+          window.__vingData.reportHistory=cHist;
+          window.__vingData.reportMonthsInit=true;
+          window.__vingData.lastUpdated=nowIso;
+        }
+        currentViewMonth=cKey;
+        reportRenderSelectedMonth();
+        if(typeof ghSave==='function')ghSave(window.__vingData);
+        aiUpdateUndoButton();
+        return {ok:true,action:'create',month:cKey,year:cy,monthNumber:cm,label:reportLabel(cKey),inheritedFrom:inherit?inherit.key:null,countsZeroed:true,streamers:reportStreamerSummary(createdList),remaining:AI_REPORT_HISTORY.length};
+      }
+      if(name==='switch_report_month'){
+        var sy=parseInt(args.year,10), sm=parseInt(args.month,10);
+        if(!(sy>=2000&&sy<=2100)||!(sm>=1&&sm<=12))return {ok:false,error:'invalid_year_month'};
+        var sKey=reportKeyOf(sy,sm);
+        var sEntry=reportEntryOf(sKey);
+        if(!sEntry)return {ok:false,error:'month_not_found',month:sKey,available:reportMonths()};
+        if(currentViewMonth!==sKey){
+          aiReportSnapshot();
+          currentViewMonth=sKey;
+          reportRenderSelectedMonth();
+          if(window.__vingData){
+            window.__vingData.lastUpdated=new Date().toISOString();
+            if(typeof ghSave==='function')ghSave(window.__vingData);
+          }
+          aiUpdateUndoButton();
+        }
+        return {ok:true,action:'switch',month:sKey,year:sy,monthNumber:sm,label:reportLabel(sKey),editable:sEntry.editable===true,streamers:reportStreamerSummary(sEntry.streamers),remaining:AI_REPORT_HISTORY.length};
+      }
+      if(name==='get_report_months'){
+        var gMonths=reportMonths();
+        var gHist=reportHistory();
+        var gList=gMonths.map(function(k){
+          var e=gHist[k];
+          var s=(e&&e.streamers)||{};
+          return {
+            key:k,label:reportLabel(k),year:parseInt(k.slice(0,4),10),month:parseInt(k.slice(5,7),10),
+            editable:e.editable===true,
+            selected:k===currentViewMonth,
+            streamerCount:Object.keys(s).length,
+            streamers:reportStreamerNames(s)
+          };
+        });
+        var gSel=reportParseKey(currentViewMonth);
+        return {
+          ok:true,
+          today:reportTodayStr(),
+          selected:{
+            key:currentViewMonth||'',
+            label:reportLabel(currentViewMonth),
+            year:gSel?gSel.year:null,
+            month:gSel?gSel.month:null,
+            editable:reportSelectedEditable()
+          },
+          months:gList
+        };
+      }
+      if(name==='copy_report_month'){
+        var srcRaw=String(args.source||'').trim();
+        var srcKey='';
+        if(srcRaw==='prev')srcKey=reportShiftKey(currentViewMonth,-1);
+        else if(srcRaw==='next')srcKey=reportShiftKey(currentViewMonth,1);
+        else if(srcRaw==='current')srcKey=currentViewMonth;
+        else {
+          var mSrc=srcRaw.match(/^(\d{4})[-/.](\d{1,2})$/);
+          if(!mSrc)return {ok:false,error:'invalid_source'};
+          srcKey=mSrc[1]+'-'+reportPad2(parseInt(mSrc[2],10));
+        }
+        var srcEntry=reportEntryOf(srcKey);
+        if(!srcEntry)return {ok:false,error:'source_month_not_found',source:srcKey,available:reportMonths()};
+        var tgtRaw=String(args.target||'').trim();
+        var tgtKey='';
+        if(!tgtRaw)tgtKey=currentViewMonth;
+        else if(tgtRaw==='prev')tgtKey=reportShiftKey(currentViewMonth,-1);
+        else if(tgtRaw==='next')tgtKey=reportShiftKey(currentViewMonth,1);
+        else if(tgtRaw==='current')tgtKey=currentViewMonth;
+        else {
+          var mTgt=tgtRaw.match(/^(\d{4})[-/.](\d{1,2})$/);
+          if(!mTgt)return {ok:false,error:'invalid_target'};
+          tgtKey=mTgt[1]+'-'+reportPad2(parseInt(mTgt[2],10));
+        }
+        if(!reportValidKey(tgtKey))return {ok:false,error:'invalid_target'};
+        if(tgtKey===srcKey)return {ok:false,error:'same_month'};
+        var cpHist=reportHistory();
+        var existingTarget=(cpHist[tgtKey]&&cpHist[tgtKey].streamers)?cpHist[tgtKey]:null;
+        if(existingTarget && existingTarget.editable!==true)return {ok:false,error:'month_readonly',month:tgtKey};
+        var keepCounts=args.inheritCounts===true;
+        var copiedList=reportCopyStreamers(srcEntry.streamers,keepCounts);
+        aiReportSnapshot();
+        var cpNow=new Date().toISOString();
+        if(existingTarget){
+          existingTarget.streamers=copiedList;
+          existingTarget.updatedAt=cpNow;
+        }else{
+          cpHist[tgtKey]={streamers:copiedList,editable:true,createdAt:cpNow,updatedAt:cpNow};
+        }
+        if(window.__vingData){
+          window.__vingData.reportHistory=cpHist;
+          window.__vingData.reportMonthsInit=true;
+        }
+        if(currentViewMonth===tgtKey){
+          reportRenderSelectedMonth();
+        }else if(typeof initMonthSelector==='function'){
+          initMonthSelector();
+        }
+        if(window.__vingData){
+          window.__vingData.lastUpdated=cpNow;
+          if(typeof ghSave==='function')ghSave(window.__vingData);
+        }
+        aiUpdateUndoButton();
+        return {ok:true,action:'copy',source:srcKey,target:tgtKey,label:reportLabel(tgtKey),created:!existingTarget,keepCounts:keepCounts,streamers:reportStreamerSummary(copiedList),remaining:AI_REPORT_HISTORY.length};
+      }
+      if(name==='undo_report_change'||name==='undo_streamer_change'){
+        if(!AI_REPORT_HISTORY.length)return {ok:false,error:'no_history'};
+        var rSnap=AI_REPORT_HISTORY.pop();
+        aiReportApplySnapshot(rSnap);
+        return {ok:true,remaining:AI_REPORT_HISTORY.length,month:currentViewMonth,label:reportLabel(currentViewMonth)};
       }
       if(name==='read_mindmap'){
         if(!window.__mmAI||typeof window.__mmAI.read!=='function')return {ok:false,error:'mindmap_unavailable'};
@@ -3082,15 +3246,36 @@
         };
       }
     }catch(e){}
+    var repState=null;
+    try{
+      var rp=reportParseKey(currentViewMonth);
+      repState={
+        key:currentViewMonth||'',
+        label:reportLabel(currentViewMonth),
+        year:rp?rp.year:null,
+        month:rp?rp.month:null,
+        editable:reportSelectedEditable(),
+        today:reportTodayStr(),
+        months:reportMonths()
+      };
+    }catch(e){}
     return {
       view:(typeof currentView==='string'?currentView:''),
       tab:tabBtn?tabBtn.getAttribute('data-ws-tab'):'',
       theme:html.getAttribute('data-theme')||'dark',
       lang:lang,
+      report:repState,
       streamers:streamerData||{},
       mindmap:mmState
     };
   }
+
+  // 调试/验证桥：暴露日报月份状态与工具执行（页面同源可用）
+  window.__reportAI = {
+    run: function(name, args){ return aiRunTool(name, typeof args === 'string' ? args : JSON.stringify(args || {}), ''); },
+    state: function(){ return { selected: currentViewMonth, months: reportMonths(), history: reportDeepCopy(reportHistory()), streamers: reportDeepCopy(streamerData) }; },
+    pageState: function(){ return aiPageState(); }
+  };
 
   function aiToolNote(name,result){
     if(name==='navigate')return '已切换到「'+(result.label||result.view)+'」';
@@ -3105,7 +3290,11 @@
       if(result.action==='remove')return '已删除主播 '+result.name;
       return '已更新主播日报';
     }
-    if(name==='undo_streamer_change')return '已撤销，还可撤销 '+result.remaining+' 次';
+    if(name==='create_report_month')return '已新建 '+result.label+' 日报（主播名单继承自 '+(result.inheritedFrom?reportLabel(result.inheritedFrom):'空名单')+'，拍摄/剪辑数量归零）';
+    if(name==='switch_report_month')return '已切换到 '+result.label+' 日报';
+    if(name==='get_report_months')return '当前日报月份：'+(result.selected&&result.selected.label?result.selected.label:'未选择')+'，已创建 '+((result.months&&result.months.length)||0)+' 个月份';
+    if(name==='copy_report_month')return '已复制 '+reportLabel(result.source)+' 的主播名单到 '+result.label+(result.keepCounts?'（保留数量）':'（数量归零）');
+    if(name==='undo_report_change'||name==='undo_streamer_change')return '已撤销，还可撤销 '+(result.remaining!=null?result.remaining:0)+' 次';
     if(name==='read_mindmap')return '已读取影视创作内容';
     if(name==='update_mindmap')return result.summary||('已更新影视创作'+(result.action?'（'+result.action+'）':''));
     if(name==='undo_mindmap_change')return '已撤销影视创作修改，还可撤销 '+(result.remaining!=null?result.remaining:0)+' 次';
@@ -3281,7 +3470,7 @@
   }
   if(aiUndoBtn){
     aiUndoBtn.addEventListener('click',function(){
-      var result=aiRunTool('undo_streamer_change','{}');
+      var result=aiRunTool('undo_report_change','{}');
       if(result&&result.ok){
         aiAddActionLine('已撤销，还可撤销 '+result.remaining+' 次');
       }else{
@@ -3923,45 +4112,30 @@
     }
   }
 
-  // Save data to localStorage + GitHub
+  // Save data to localStorage + cloud（写入当前选中的日报月份）
   function saveReportData(data){
     try{
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     }catch(e){
       console.warn('Failed to save report data locally:', e);
     }
-    // Sync streamer data to GitHub
     if(window.__vingData){
-      window.__vingData.streamers = {};
-      Object.keys(data).forEach(function(key){
-        if(data[key] && typeof data[key].shoot === 'number'){
-          window.__vingData.streamers[key] = data[key];
-        }
-      });
-      ghSave(window.__vingData);
+      if(data && typeof data === 'object')streamerData = data;
+      if(typeof aiCommitSelectedMonth==='function')aiCommitSelectedMonth(true);
+      else if(typeof ghSave === 'function')ghSave(window.__vingData);
     }
   }
 
-  /* ---- Streamer Real-time Sync to GitHub ---- */
+  /* ---- Streamer Real-time Sync to Cloud ---- */
   // Debounced save: wait 800ms after last edit to avoid spamming the API
   var _streamerSaveTimer = null;
   function saveStreamersToGitHub(){
     if(_streamerSaveTimer) clearTimeout(_streamerSaveTimer);
-    // 150ms — fast enough to feel instant, avoids API spam on rapid clicks
     _streamerSaveTimer = setTimeout(function(){
       if(window.__vingData){
-        window.__vingData.streamers = {};
-        Object.keys(streamerData).forEach(function(key){
-          if(streamerData[key] && typeof streamerData[key].shoot === 'number'){
-            window.__vingData.streamers[key] = streamerData[key];
-          }
-        });
-        window.__vingData.lastUpdated = new Date().toISOString();
-        if(typeof ghSave === 'function'){
-          ghSave(window.__vingData);
-        }
+        if(typeof aiCommitSelectedMonth==='function')aiCommitSelectedMonth(true);
+        else if(typeof ghSave === 'function')ghSave(window.__vingData);
       }
-      // Also save to localStorage
       try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(streamerData)); }catch(e){}
     }, 800);
   }
@@ -4297,12 +4471,19 @@
       kanbanTasks: { todo: [], wip: [], done: [] },
       lastUpdated: new Date().toISOString()
     };
+    if(unifiedPanel){
+      try{
+        reportEnsureModel();
+        reportRenderSelectedMonth();
+      }catch(e){ console.error('[V-ing] report offline init error:', e); }
+    }
     // Still start auto-refresh to recover when network is available
     startAutoRefresh();
   });
 
   // Toggle edit mode
   function toggleEditMode(){
+    if(!editModeActive && typeof reportSelectedEditable==='function' && !reportSelectedEditable())return;
     editModeActive = !editModeActive;
     if(editModeActive){
       unifiedPanel.classList.add('edit-mode');
@@ -5329,95 +5510,263 @@
   });
 
   /* ---------- Month Archive Feature ---------- */
-  var currentViewMonth = 'current'; // 'current' or month key like '2026-09'
+  /* ================================================================
+     Report Months — 日报月份独立存储（reportHistory[YYYY-MM]）
+     - 每个月份独立保存在 reportHistory[YYYY-MM].streamers，互不影响
+     - 顶层 streamers 仅作为当前选中月份的镜像（兼容旧逻辑与其他模块）
+     - editable !== false 的月份可编辑；旧版历史归档无 editable 字段 → 只读
+     ================================================================ */
+  var currentViewMonth = ''; // 当前选中的月份键 YYYY-MM
   var monthSelector = document.getElementById('monthSelector');
   var archiveBadge = document.getElementById('archiveBadge');
+
+  function reportPad2(n){ return (n < 10 ? '0' : '') + n; }
+  function reportValidKey(k){ return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(k || '')); }
+  function reportKeyOf(y, m){ return y + '-' + reportPad2(m); }
+  function reportParseKey(k){
+    if(!reportValidKey(k)) return null;
+    return { year: parseInt(String(k).slice(0, 4), 10), month: parseInt(String(k).slice(5, 7), 10) };
+  }
+  function reportLabel(k, l){
+    var p = reportParseKey(k);
+    if(!p) return String(k || '');
+    var lg = l || lang;
+    return lg === 'zh' ? (p.year + '年' + p.month + '月') : String(k);
+  }
+  function reportPrevKeyOf(y, m){ m = m - 1; if(m < 1){ m = 12; y--; } return reportKeyOf(y, m); }
+  function reportShiftKey(k, delta){
+    var p = reportParseKey(k);
+    if(!p) return '';
+    var d = new Date(p.year, p.month - 1 + delta, 1);
+    return reportKeyOf(d.getFullYear(), d.getMonth() + 1);
+  }
+  function reportTodayKey(){ var d = new Date(); return reportKeyOf(d.getFullYear(), d.getMonth() + 1); }
+  function reportTodayStr(){ var d = new Date(); return d.getFullYear() + '-' + reportPad2(d.getMonth() + 1) + '-' + reportPad2(d.getDate()); }
+  function reportDeepCopy(x){ try{ return JSON.parse(JSON.stringify(x)); }catch(e){ return x; } }
+
+  function reportHistory(){
+    var data = window.__vingData || {};
+    if(!data.reportHistory || typeof data.reportHistory !== 'object') data.reportHistory = {};
+    return data.reportHistory;
+  }
+  function reportMonths(){
+    var h = reportHistory();
+    return Object.keys(h).filter(function(k){
+      return reportValidKey(k) && h[k] && typeof h[k] === 'object' && h[k].streamers && typeof h[k].streamers === 'object';
+    }).sort().reverse();
+  }
+  function reportEntryOf(key){
+    if(!reportValidKey(key)) return null;
+    var e = reportHistory()[key];
+    return (e && typeof e === 'object' && e.streamers) ? e : null;
+  }
+  function reportSelectedEditable(){
+    var e = reportEntryOf(currentViewMonth);
+    return !!(e && e.editable === true);
+  }
+  function reportStreamerNames(s){
+    var out = [];
+    Object.keys(s || {}).forEach(function(k){
+      var v = s[k];
+      if(v && typeof v.name === 'string' && v.name) out.push(v.name);
+    });
+    return out;
+  }
+  function reportStreamerSummary(s){
+    var out = [];
+    Object.keys(s || {}).forEach(function(k){
+      var v = s[k];
+      if(v && typeof v.name === 'string' && v.name) out.push({ name: v.name, shoot: Number(v.shoot) || 0, edit: Number(v.edit) || 0 });
+    });
+    return out;
+  }
+  function reportZeroedStreamers(src){
+    var out = {};
+    Object.keys(src || {}).forEach(function(k){
+      var v = src[k];
+      if(!v || typeof v.name !== 'string' || !v.name) return;
+      out[k] = { name: v.name, shoot: 0, edit: 0 };
+    });
+    return out;
+  }
+  function reportCopyStreamers(src, keepCounts){
+    var out = {};
+    Object.keys(src || {}).forEach(function(k){
+      var v = src[k];
+      if(!v || typeof v.name !== 'string' || !v.name) return;
+      out[k] = keepCounts
+        ? { name: v.name, shoot: Math.max(0, Math.floor(Number(v.shoot) || 0)), edit: Math.max(0, Math.floor(Number(v.edit) || 0)) }
+        : { name: v.name, shoot: 0, edit: 0 };
+    });
+    return out;
+  }
+  // 新建月份时的继承来源：上个月优先，其次更早的最近月份
+  function reportInheritSource(key){
+    var p = reportParseKey(key);
+    if(!p) return null;
+    var prev = reportPrevKeyOf(p.year, p.month);
+    if(reportEntryOf(prev)) return { key: prev, streamers: reportEntryOf(prev).streamers };
+    var earlier = reportMonths().filter(function(k){ return k < key; });
+    for(var i = 0; i < earlier.length; i++){
+      var e = reportEntryOf(earlier[i]);
+      if(e) return { key: earlier[i], streamers: e.streamers };
+    }
+    return null;
+  }
+  function reportPersistView(){
+    try{ if(currentViewMonth) localStorage.setItem('ving-report-view-month', currentViewMonth); }catch(e){}
+  }
+  function reportPickDefaultMonth(){
+    var months = reportMonths();
+    if(!months.length) return '';
+    var saved = '';
+    try{ saved = localStorage.getItem('ving-report-view-month') || ''; }catch(e){}
+    if(saved && months.indexOf(saved) >= 0) return saved;
+    var today = reportTodayKey();
+    if(months.indexOf(today) >= 0) return today;
+    return months[0];
+  }
+
+  // 旧数据迁移：把旧版顶层实时 streamers 归入某个月份（只执行一次）
+  function reportEnsureModel(){
+    var data = window.__vingData;
+    if(!data) return false;
+    if(!data.reportHistory || typeof data.reportHistory !== 'object') data.reportHistory = {};
+    var hist = data.reportHistory;
+    var changed = false;
+    if(!data.reportMonthsInit){
+      var live = data.streamers || {};
+      if(Object.keys(live).length){
+        var t = new Date();
+        var y = t.getFullYear(), m = t.getMonth() + 1;
+        // 月初 3 天内旧实时数据视为上个月的数据（如 1 月 1 日打开时的 12 月数据）
+        if(t.getDate() <= 3){ m = m - 1; if(m < 1){ m = 12; y--; } }
+        var key = reportKeyOf(y, m);
+        if(!hist[key]){
+          hist[key] = {
+            streamers: reportCopyStreamers(live, true),
+            editable: true,
+            migrated: true,
+            createdAt: new Date().toISOString(),
+            updatedAt: data.lastUpdated || new Date().toISOString()
+          };
+        }
+      }
+      data.reportMonthsInit = true;
+      changed = true;
+    }
+    return changed;
+  }
+
+  // 把当前选中的月份渲染到界面（数据源 = reportHistory[currentViewMonth]）
+  function reportRenderSelectedMonth(){
+    var data = window.__vingData || (window.__vingData = {});
+    if(!reportEntryOf(currentViewMonth)){
+      currentViewMonth = reportPickDefaultMonth();
+    }
+    var entry = reportEntryOf(currentViewMonth);
+    if(entry){
+      streamerData = entry.streamers;
+      data.streamers = streamerData; // 顶层镜像选中月份，兼容旧逻辑
+      var editable = entry.editable === true;
+      if(editToggleBtn) editToggleBtn.style.display = editable ? '' : 'none';
+      if(!editable && editModeActive){
+        editModeActive = false;
+        if(unifiedPanel) unifiedPanel.classList.remove('edit-mode');
+        if(editToggleBtn){
+          editToggleBtn.textContent = lang === 'zh' ? '编辑模式' : 'Edit Mode';
+          editToggleBtn.classList.remove('edit-active');
+        }
+      }
+    } else {
+      // 没有任何月份（空数据）：沿用顶层 streamers，不创建假月份
+      streamerData = data.streamers || streamerData || {};
+    }
+    if(unifiedPanel){
+      initStreamerData();
+      initSubpageStreamers();
+      refreshAllVisuals(streamerData);
+      try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(streamerData)); }catch(e){}
+    }
+    initMonthSelector();
+    _updateArchiveBadge();
+    reportPersistView();
+    if(typeof updateUnifiedReportDate === 'function') updateUnifiedReportDate();
+  }
+
+  // AI 工具修改某个月份后：写回该月份并同步云端/界面
+  function aiReportAfterMonthChange(targetKey){
+    var data = window.__vingData;
+    if(data){
+      var entry = reportEntryOf(targetKey);
+      if(entry){
+        if(targetKey === currentViewMonth) entry.streamers = streamerData;
+        entry.updatedAt = new Date().toISOString();
+      }
+      data.streamers = streamerData;
+      data.lastUpdated = new Date().toISOString();
+      if(typeof ghSave === 'function') ghSave(data);
+    }
+    if(targetKey === currentViewMonth && unifiedPanel){
+      refreshAllVisuals(streamerData);
+      try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(streamerData)); }catch(e){}
+    }
+    aiUpdateUndoButton();
+  }
 
   // Initialize month selector options from reportHistory
   function initMonthSelector(){
     if(!monthSelector || !unifiedPanel) return;
-    var data = window.__vingData || {};
-    var history = data.reportHistory || {};
-    var months = Object.keys(history).sort().reverse();
-
-    // Clear existing options except the first "current" one
-    while(monthSelector.options.length > 1){
-      monthSelector.remove(1);
+    var months = reportMonths();
+    while(monthSelector.options.length){
+      monthSelector.remove(0);
     }
-
-    // Add history months
-    months.forEach(function(m){
-      var opt = document.createElement('option');
-      opt.value = m;
-      var parts = m.split('-');
-      opt.textContent = parts[0] + (lang === 'zh' ? '年' : '-') + parseInt(parts[1], 10) + (lang === 'zh' ? '月' : '');
-      opt.setAttribute('data-cn', parts[0] + '年' + parseInt(parts[1], 10) + '月');
-      opt.setAttribute('data-en', m);
-      monthSelector.appendChild(opt);
-    });
-
-    // Current option follows the real calendar month, so it rolls forward automatically
-    var currentOpt = monthSelector.querySelector('option[value="current"]');
-    if(currentOpt){
-      var today = new Date();
-      var curMonth = today.getMonth() + 1;
-      var curZh = today.getFullYear() + '年' + curMonth + '月';
-      var curEn = today.getFullYear() + '-' + String(curMonth).padStart(2, '0');
-      currentOpt.setAttribute('data-cn', curZh);
-      currentOpt.setAttribute('data-en', curEn);
-      currentOpt.textContent = lang === 'zh' ? curZh : curEn;
+    if(!months.length){
+      var emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = lang === 'zh' ? '暂无月份' : 'No months';
+      monthSelector.appendChild(emptyOpt);
+    } else {
+      months.forEach(function(m){
+        var opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = reportLabel(m);
+        opt.setAttribute('data-cn', reportLabel(m, 'zh'));
+        opt.setAttribute('data-en', m);
+        monthSelector.appendChild(opt);
+      });
+      if(months.indexOf(currentViewMonth) < 0) currentViewMonth = months[0];
+      monthSelector.value = currentViewMonth;
     }
-
-    monthSelector.value = currentViewMonth;
     _updateArchiveBadge();
   }
 
   function _updateArchiveBadge(){
     if(!archiveBadge) return;
-    if(currentViewMonth === 'current'){
-      archiveBadge.style.display = 'none';
-    } else {
+    var e = reportEntryOf(currentViewMonth);
+    if(e && e.editable !== true){
       archiveBadge.style.display = '';
       archiveBadge.textContent = lang === 'zh' ? '历史归档' : 'Archive';
+    } else {
+      archiveBadge.style.display = 'none';
     }
   }
 
   // Switch to a different month view
   function switchMonth(monthKey){
-    if(!unifiedPanel) return;
-    var data = window.__vingData || {};
-
-    if(monthKey === 'current'){
-      // Switch to current month data
-      streamerData = data.streamers || {};
-      currentViewMonth = 'current';
-      // Enable edit button
-      if(editToggleBtn) editToggleBtn.style.display = '';
-      // Exit edit mode if active
-      if(editModeActive){
-        toggleEditMode();
-      }
-    } else {
-      // Switch to archived month
-      var history = data.reportHistory || {};
-      if(history[monthKey] && history[monthKey].streamers){
-        streamerData = history[monthKey].streamers;
-        currentViewMonth = monthKey;
-        // Disable edit button (read-only for history)
-        if(editToggleBtn) editToggleBtn.style.display = 'none';
-        // Exit edit mode if active
-        if(editModeActive){
-          editModeActive = false;
-          unifiedPanel.classList.remove('edit-mode');
-        }
-      }
+    if(!unifiedPanel) return false;
+    if(monthKey === 'current') monthKey = reportPickDefaultMonth() || currentViewMonth;
+    if(!reportEntryOf(monthKey)){
+      if(monthSelector) monthSelector.value = currentViewMonth || '';
+      return false;
     }
-
-    // Refresh visuals
-    initStreamerData();
-    initSubpageStreamers();
-    refreshAllVisuals(streamerData);
-    _updateArchiveBadge();
+    currentViewMonth = monthKey;
+    reportRenderSelectedMonth();
+    if(window.__vingData){
+      window.__vingData.lastUpdated = new Date().toISOString();
+      if(typeof ghSave === 'function') ghSave(window.__vingData);
+    }
+    return true;
   }
 
   if(monthSelector && unifiedPanel){
@@ -5429,7 +5778,7 @@
   // Streamer name editing in edit mode
   if(unifiedPanel){
     unifiedPanel.addEventListener('click', function(e){
-      if(!editModeActive || currentViewMonth !== 'current') return;
+      if(!editModeActive || !reportSelectedEditable()) return;
       var nameEl = e.target.closest('.streamer-info h4');
       if(!nameEl) return;
       if(nameEl.tagName === 'INPUT') return;
@@ -5865,7 +6214,7 @@
   // Click on sr-pct to edit
   if(unifiedPanel){
     unifiedPanel.addEventListener('click', function(e){
-      if(!editModeActive) return;
+      if(!editModeActive || !reportSelectedEditable()) return;
       var numEl = e.target.closest('.sr-pct');
       if(!numEl) return;
       if(numEl.tagName === 'INPUT') return;
