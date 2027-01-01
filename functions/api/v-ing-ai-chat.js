@@ -27,9 +27,11 @@ const ALLOWED_ORIGINS = [
 const RATE_WINDOW = 60000;
 const RATE_LIMIT = 120;
 const CHAT_SETTING = 'ai_chat_history';
-const MAX_MESSAGES = 40;
-const MAX_TOTAL_CHARS = 20000;
-const MAX_CONTENT_CHARS = 6000;
+// Keep saved history aligned with the chat request limits so long answers /
+// recovered partial replies are not silently dropped on reload.
+const MAX_MESSAGES = 80;
+const MAX_TOTAL_CHARS = 48000;
+const MAX_CONTENT_CHARS = 12000;
 const ROLES = ['user', 'assistant'];
 
 const rateStore = new Map();
@@ -90,19 +92,26 @@ function sanitizeMessages(input) {
   if (!Array.isArray(input)) return null;
   const cleaned = [];
   let total = 0;
-  for (const item of input) {
+  // Iterate newest -> oldest so the latest partial/recovered reply is always
+  // kept when the transcript exceeds the character budget.
+  for (let i = input.length - 1; i >= 0; i--) {
+    const item = input[i];
     if (!item || typeof item !== 'object') continue;
     if (!ROLES.includes(item.role)) continue;
     if (typeof item.content !== 'string') continue;
-    const content = item.content.trim();
+    const content = item.content.trim().slice(0, MAX_CONTENT_CHARS);
     if (!content) continue;
-    if (total + content.length > MAX_TOTAL_CHARS) break;
+    if (cleaned.length >= MAX_MESSAGES) break;
+    if (total + content.length > MAX_TOTAL_CHARS) {
+      // Still allow the single newest message when nothing has been kept yet.
+      if (cleaned.length) break;
+    }
+    cleaned.unshift({ role: item.role, content });
     total += content.length;
-    cleaned.push({ role: item.role, content: content.slice(0, MAX_CONTENT_CHARS) });
+    if (total >= MAX_TOTAL_CHARS) break;
   }
-  let trimmed = cleaned.slice(-MAX_MESSAGES);
-  while (trimmed.length && trimmed[0].role !== 'user') trimmed.shift();
-  return trimmed;
+  while (cleaned.length && cleaned[0].role !== 'user') cleaned.shift();
+  return cleaned;
 }
 
 export async function onRequestOptions(context) {

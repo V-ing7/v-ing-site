@@ -117,7 +117,14 @@ export async function onRequestPost(context) {
     model: sanitize(body.model || '', 80),
     provider: sanitize(body.provider || '', 40),
     page: sanitize(body.page || '', 40),
-    visibility: sanitize(body.visibility || '', 20)
+    visibility: sanitize(body.visibility || '', 20),
+    finishReason: sanitize(body.finishReason || '', 40),
+    stage: sanitize(body.stage || '', 40),
+    continuationCount: numOrNull(body.continuationCount),
+    recovered: body.recovered === true,
+    sawDone: typeof body.sawDone === 'boolean' ? body.sawDone : null,
+    maxTokens: numOrNull(body.maxTokens),
+    actualModel: sanitize(body.actualModel || '', 80)
   };
   try {
     console.error('[v-ing-ai-client] ' + JSON.stringify(entry));

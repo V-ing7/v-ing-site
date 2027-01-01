@@ -337,17 +337,20 @@ const ALLOWED_TOOLS = [
 // --- Limits ---
 const RATE_WINDOW = 60000;      // 60s window
 const RATE_LIMIT = 12;          // 12 requests / minute / IP
-const MAX_BODY_BYTES = 200000;  // ~200KB request body
-const MAX_MESSAGES = 60;        // includes assistant tool_calls + tool results
-const MAX_MESSAGE_CHARS = 6000;
-const MAX_TOTAL_CHARS = 24000;
+const MAX_BODY_BYTES = 400000;  // ~400KB request body (supports UTF-8 long context)
+const MAX_MESSAGES = 80;        // includes assistant tool_calls + tool results
+const MAX_MESSAGE_CHARS = 12000;
+const MAX_TOTAL_CHARS = 48000;
 const MAX_TOOL_CALLS = 6;
+const MAX_TOOL_ARGS_CHARS = 12000;
 
 const rateStore = new Map();
 const idempotencyStore = new Map();
 const IDEMPOTENCY_TTL_MS = 120000;
 const IDEMPOTENCY_MAX = 800;
-const UPSTREAM_CONNECT_TIMEOUT_MS = 30000;
+// Wait for upstream response headers. Raised from 30s to 45s so slow
+// reasoning/first-token relays are not cut off prematurely; still bounded.
+const UPSTREAM_CONNECT_TIMEOUT_MS = 45000;
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{6,80}$/;
 
 function sanitizeLogText(v, maxLen) {
@@ -410,7 +413,7 @@ function corsHeaders(request) {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-Password, X-Request-Id, X-Session-Id',
-    'Access-Control-Expose-Headers': 'X-Request-Id, X-Upstream-Status, Retry-After',
+    'Access-Control-Expose-Headers': 'X-Request-Id, X-Upstream-Status, Retry-After, X-Actual-Model, X-Max-Tokens, X-Continuation',
     'Access-Control-Max-Age': '86400',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     'X-Content-Type-Options': 'nosniff',
@@ -502,7 +505,7 @@ function normalizePayload(body, cfg, modelOverride) {
         const name = tc.function.name;
         const args = typeof tc.function.arguments === 'string' ? tc.function.arguments : '{}';
         if (typeof name !== 'string' || !name || name.length > 64) return { error: 'Invalid tool call' };
-        if (args.length > 12000) return { error: 'Tool arguments too long' };
+        if (args.length > MAX_TOOL_ARGS_CHARS) return { error: 'Tool arguments too long' };
         calls.push({ id: String(tc.id || ''), type: 'function', function: { name, arguments: args } });
       }
       const content = typeof item.content === 'string' ? item.content : '';
@@ -526,7 +529,10 @@ function normalizePayload(body, cfg, modelOverride) {
   }
   if (totalChars > MAX_TOTAL_CHARS) return { error: 'Conversation too long' };
 
-  const toolsEnabled = body.tools_enabled === true;
+  // Continuation / recovery requests must never execute tools or re-extract
+  // memories: they only finish an already-started assistant reply.
+  const continuation = body.continuation === true;
+  const toolsEnabled = continuation ? false : body.tools_enabled === true;
 
   // Always keep a server-owned system prompt at the top unless the client
   // already supplied one.
@@ -538,13 +544,17 @@ function normalizePayload(body, cfg, modelOverride) {
   }
 
   const model = modelOverride || (cfg.models.includes(body.model) ? body.model : cfg.defaultModel);
+  const maxTokensDefault = Number(cfg.defaultMaxTokens) > 0 ? Number(cfg.defaultMaxTokens) : 8192;
+  const maxTokensLimit = Number(cfg.maxOutputTokens) > 0 ? Number(cfg.maxOutputTokens) : maxTokensDefault;
   return {
     messages,
     model,
     stream: true,
     toolsEnabled,
+    continuation,
+    skipMemoryExtract: continuation || body.skip_memory_extract === true,
     temperature: clampNumber(body.temperature, 0, 1.5, 1),
-    max_tokens: clampNumber(body.max_tokens, 1, 4096, 2048)
+    max_tokens: clampNumber(body.max_tokens, 1, maxTokensLimit, maxTokensDefault)
   };
 }
 
@@ -694,6 +704,8 @@ export async function onRequestPost(context) {
     return jr({ error: payload.error }, 400, 'bad_request');
   }
   logBase.model = payload.model || logBase.model;
+  logBase.maxTokens = payload.max_tokens;
+  logBase.continuation = payload.continuation === true;
 
   // Front-end requestId is unique per send/retry; a repeated id within the TTL
   // is treated as an accidental duplicate and never forwarded upstream.
@@ -709,7 +721,7 @@ export async function onRequestPost(context) {
   // Load long-term memory into the system prompt. Failures are non-fatal:
   // the assistant still works, it just answers without stored context.
   let memoryBlock = '';
-  if (env.DB) {
+  if (env.DB && !payload.continuation) {
     try {
       await ensureMemoryTable(env);
       const rows = await loadMemories(env, 60);
@@ -727,9 +739,10 @@ export async function onRequestPost(context) {
 
   let upstream;
   const upstreamController = new AbortController();
+  const connectTimeoutMs = clampNumber(env.VMI_CONNECT_TIMEOUT_MS, 5000, 120000, UPSTREAM_CONNECT_TIMEOUT_MS);
   const upstreamTimer = setTimeout(function () {
     try { upstreamController.abort(); } catch (e) {}
-  }, UPSTREAM_CONNECT_TIMEOUT_MS);
+  }, connectTimeoutMs);
   try {
     const upstreamBody = {
       model: payload.model,
@@ -823,7 +836,7 @@ export async function onRequestPost(context) {
   // Distil durable facts from this turn in the background. waitUntil keeps it
   // off the response path, so the stream is not delayed and a failure here
   // never affects the chat.
-  if (env.DB && typeof context.waitUntil === 'function') {
+  if (!payload.skipMemoryExtract && env.DB && typeof context.waitUntil === 'function') {
     const recentUserText = payload.messages
       .filter(function (m) { return m.role === 'user'; })
       .slice(-4)
@@ -848,7 +861,10 @@ export async function onRequestPost(context) {
       'Cache-Control': 'no-store, no-transform',
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no',
-      'X-Upstream-Status': String(upstream.status || 200)
+      'X-Upstream-Status': String(upstream.status || 200),
+      'X-Actual-Model': String(payload.model || ''),
+      'X-Max-Tokens': String(payload.max_tokens || ''),
+      'X-Continuation': payload.continuation ? '1' : '0'
     })
   });
 }
