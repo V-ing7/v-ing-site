@@ -571,6 +571,19 @@ export async function onRequestPost(context) {
     if (upstream.status === 401 || upstream.status === 403) {
       return jsonResp({ error: 'Invalid key' }, 503, hdrs);
     }
+    // 识别中转站/官方返回的「模型不可用」类错误（如分组无渠道、模型不存在），
+    // 只透传其中的 message 文本，便于在设置里定位模型或令牌分组问题。
+    let upstreamMsg = '';
+    try {
+      const j = JSON.parse(detail);
+      const raw = (j && j.error && (j.error.message || j.error)) || (j && j.message) || '';
+      upstreamMsg = typeof raw === 'string' ? raw : '';
+    } catch (e) {}
+    const modelIssue = /分组|无可用渠道|没有该模型|模型.{0,8}(不存在|不可用|无权限|未找到)|model.{0,20}(not found|not exist|no available|unavailable|not allowed|not supported|not permitted|does not exist)/i.test(upstreamMsg)
+      || upstream.status === 404;
+    if (modelIssue) {
+      return jsonResp({ error: 'Model unavailable', detail: upstreamMsg.slice(0, 200) }, 503, hdrs);
+    }
     // Do not leak upstream error bodies (may contain key/quota details).
     return jsonResp({ error: 'Upstream error' }, 502, hdrs);
   }

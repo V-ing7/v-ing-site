@@ -2742,11 +2742,15 @@
     aiChatStatus.classList.toggle('show',!!msg);
   }
 
-  function aiErrorText(kind){
+  function aiErrorText(kind,err){
     var zh=lang==='zh';
     if(kind==='auth')return zh?'密码已失效，请重新解锁工作台。':'Session expired. Please unlock the workspace again.';
     if(kind==='rate')return zh?'请求太频繁，请稍后再试。':'Too many requests, please try again shortly.';
     if(kind==='config')return zh?aiProviderLabel()+' 的 API Key 无效或未配置，请到「工作台 → 设置」更换。':'The '+aiProviderLabel()+' API key is missing or invalid. Update it in Workspace → Settings.';
+    if(kind==='model'){
+      var d=(err&&err.detail)?' '+err.detail:'';
+      return zh?'当前模型不可用，请到「工作台 → 设置」更换模型，或检查接口地址与令牌分组。'+d:'The current model is unavailable. Pick another model in Workspace → Settings, or check the base URL and token group.'+d;
+    }
     if(kind==='network')return zh?'连接失败，请检查网络后重试。':'Connection failed. Check your network and retry.';
     return zh?'Vmi 暂时无法回复，请稍后重试。':'Vmi is unavailable. Please try again.';
   }
@@ -3182,8 +3186,19 @@
           clearTimeout(watchdog);
           if(res.status===403)throw new Error('auth');
           if(res.status===429)throw new Error('rate');
-          if(res.status===503)throw new Error('config');
-          throw new Error('http');
+          return res.json().then(function(j){
+            var e=(j&&j.error)||'';
+            if(e==='Invalid key'||e==='AI not configured')throw new Error('config');
+            if(e==='Model unavailable'){
+              var merr=new Error('model');
+              merr.detail=(j&&j.detail)||'';
+              throw merr;
+            }
+            throw new Error('http');
+          },function(){
+            if(res.status===503)throw new Error('config');
+            throw new Error('http');
+          });
         }
         return aiConsumeStream(res,onDelta).then(function(out){
           clearTimeout(watchdog);
@@ -3238,7 +3253,7 @@
       clearTyping();
       if(rafId){ cancelAnimationFrame(rafId); flushDelta(); }
       var kind=(err&&err.name==='AbortError')?'AbortError':((err&&err.message)||'');
-      if(kind!=='auth'&&kind!=='rate'&&kind!=='config'&&kind!=='AbortError'&&kind!=='http')kind='network';
+      if(kind!=='auth'&&kind!=='rate'&&kind!=='config'&&kind!=='model'&&kind!=='AbortError'&&kind!=='http')kind='network';
       if(kind==='AbortError'){
         // Stopped/timed out: keep whatever was streamed, if anything.
         if(bubble&&bubble.textContent){
@@ -3248,9 +3263,9 @@
         if(bubble&&bubble.textContent){
           aiMessages.push({role:'assistant',content:bubble.textContent});
         }else{
-          aiAddBubble('error',aiErrorText(kind));
+          aiAddBubble('error',aiErrorText(kind,err));
         }
-        if(kind==='auth'||kind==='rate'||kind==='config')aiSetStatus(aiErrorText(kind));
+        if(kind==='auth'||kind==='rate'||kind==='config'||kind==='model')aiSetStatus(aiErrorText(kind,err));
       }
       aiResetComposer();
     });
