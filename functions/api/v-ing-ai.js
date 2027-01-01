@@ -23,7 +23,7 @@ import {
   buildMemoryBlock,
   saveMemories
 } from '../_lib/ai-memory.js';
-import { normalizeProvider, providerConfig, resolveProviderKey } from '../_lib/app-settings.js';
+import { normalizeProvider, providerConfig, resolveProviderKey, resolveProviderOptions } from '../_lib/app-settings.js';
 
 const ALLOWED_ORIGINS = [
   'https://v-ing-site.pages.dev',
@@ -333,7 +333,7 @@ function clampNumber(value, min, max, fallback) {
 
 // Normalise + validate the client payload. Returns { messages, model, ... }
 // or { error } describing why it was rejected.
-function normalizePayload(body, cfg) {
+function normalizePayload(body, cfg, modelOverride) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) {
     return { error: 'Invalid messages' };
   }
@@ -403,7 +403,7 @@ function normalizePayload(body, cfg) {
     messages.unshift({ role: 'system', content: systemContent });
   }
 
-  const model = cfg.models.includes(body.model) ? body.model : cfg.defaultModel;
+  const model = modelOverride || (cfg.models.includes(body.model) ? body.model : cfg.defaultModel);
   return {
     messages,
     model,
@@ -414,16 +414,16 @@ function normalizePayload(body, cfg) {
   };
 }
 
-async function extractMemories(env, cfg, apiKey, userText, existingBlock) {
+async function extractMemories(env, chatCfg, apiKey, userText, existingBlock) {
   try {
-    const res = await fetch(cfg.url, {
+    const res = await fetch(chatCfg.url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + apiKey
       },
       body: JSON.stringify({
-        model: cfg.defaultModel,
+        model: chatCfg.model,
         messages: [
           { role: 'system', content: MEMORY_EXTRACT_PROMPT },
           {
@@ -510,7 +510,12 @@ export async function onRequestPost(context) {
   }
   const apiKey = resolvedKey.key;
 
-  const payload = normalizePayload(body, cfg);
+  // 自定义接口地址/模型（中转站）优先于官方默认；未配置时回退到官方地址与默认模型
+  const providerOpts = await resolveProviderOptions(env, provider);
+  const chatUrl = providerOpts.url;
+  const chatModel = providerOpts.effectiveModel;
+
+  const payload = normalizePayload(body, cfg, providerOpts.model);
   if (payload.error) {
     return jsonResp({ error: payload.error }, 400, hdrs);
   }
@@ -544,7 +549,7 @@ export async function onRequestPost(context) {
       upstreamBody.tools = ALLOWED_TOOLS;
       upstreamBody.tool_choice = 'auto';
     }
-    upstream = await fetch(cfg.url, {
+    upstream = await fetch(chatUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -581,7 +586,7 @@ export async function onRequestPost(context) {
       .join('\n---\n')
       .slice(0, 2000);
     if (recentUserText) {
-      context.waitUntil(extractMemories(env, cfg, apiKey, recentUserText, memoryBlock));
+      context.waitUntil(extractMemories(env, { url: chatUrl, model: chatModel }, apiKey, recentUserText, memoryBlock));
     }
   }
 

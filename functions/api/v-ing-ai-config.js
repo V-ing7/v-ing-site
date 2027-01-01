@@ -13,9 +13,12 @@
 import {
   deleteSetting,
   getSetting,
+  isValidBaseUrl,
+  isValidModelName,
   normalizeProvider,
   providerConfig,
   resolveProviderKey,
+  resolveProviderOptions,
   setSetting
 } from '../_lib/app-settings.js';
 
@@ -94,6 +97,7 @@ async function buildStatus(env, provider) {
   const key = normalizeProvider(provider);
   const cfg = providerConfig(key);
   const resolved = await resolveProviderKey(env, key);
+  const opts = await resolveProviderOptions(env, key);
   let updatedAt = null;
   if (resolved.source === 'custom') {
     const stored = await getSetting(env, cfg.setting);
@@ -102,7 +106,11 @@ async function buildStatus(env, provider) {
   return {
     provider: key,
     label: cfg.label,
-    model: cfg.defaultModel,
+    model: opts.effectiveModel,
+    defaultModel: cfg.defaultModel,
+    customModel: opts.model,
+    baseUrl: opts.baseUrl,
+    defaultBaseUrl: cfg.url,
     hasKey: !!resolved.key,
     source: resolved.source,
     masked: maskKey(resolved.key),
@@ -154,12 +162,34 @@ export async function onRequestPost(context) {
 
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   const provider = normalizeProvider(body.provider);
-  if (apiKey.length < MIN_KEY_CHARS || apiKey.length > MAX_KEY_CHARS || /\s/.test(apiKey)) {
+  const cfg = providerConfig(provider);
+  if (apiKey && (apiKey.length < MIN_KEY_CHARS || apiKey.length > MAX_KEY_CHARS || /\s/.test(apiKey))) {
     return jsonResp({ error: 'Invalid key' }, 400, hdrs);
+  }
+  const hasBaseUrl = body.baseUrl !== undefined;
+  const baseUrl = hasBaseUrl && typeof body.baseUrl === 'string' ? body.baseUrl.trim() : '';
+  if (hasBaseUrl && baseUrl && !isValidBaseUrl(baseUrl)) {
+    return jsonResp({ error: 'Invalid base URL' }, 400, hdrs);
+  }
+  const hasModel = body.model !== undefined;
+  const model = hasModel && typeof body.model === 'string' ? body.model.trim() : '';
+  if (hasModel && model && !isValidModelName(model)) {
+    return jsonResp({ error: 'Invalid model' }, 400, hdrs);
+  }
+  if (!apiKey && !hasBaseUrl && !hasModel) {
+    return jsonResp({ error: 'Nothing to update' }, 400, hdrs);
   }
 
   try {
-    await setSetting(env, providerConfig(provider).setting, apiKey);
+    if (apiKey) await setSetting(env, cfg.setting, apiKey);
+    if (hasBaseUrl) {
+      if (baseUrl) await setSetting(env, cfg.baseUrlSetting, baseUrl);
+      else await deleteSetting(env, cfg.baseUrlSetting);
+    }
+    if (hasModel) {
+      if (model) await setSetting(env, cfg.modelSetting, model);
+      else await deleteSetting(env, cfg.modelSetting);
+    }
     const status = await buildStatus(env, provider);
     return jsonResp({ ok: true, ...status }, 200, hdrs);
   } catch (e) {
@@ -179,7 +209,10 @@ export async function onRequestDelete(context) {
 
   try {
     const provider = normalizeProvider(new URL(request.url).searchParams.get('provider'));
-    await deleteSetting(env, providerConfig(provider).setting);
+    const cfg = providerConfig(provider);
+    await deleteSetting(env, cfg.setting);
+    await deleteSetting(env, cfg.baseUrlSetting);
+    await deleteSetting(env, cfg.modelSetting);
     const status = await buildStatus(env, provider);
     return jsonResp({ ok: true, ...status }, 200, hdrs);
   } catch (e) {
