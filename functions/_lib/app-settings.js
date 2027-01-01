@@ -24,7 +24,12 @@ export const AI_PROVIDERS = {
     envKey: 'DEEPSEEK_API_KEY',
     url: 'https://api.deepseek.com/chat/completions',
     defaultModel: 'deepseek-chat',
-    models: ['deepseek-chat', 'deepseek-reasoner']
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    // Per-request output budget. DeepSeek's current API defaults to 8K for
+    // non-thinking models; 32K is a cost-guarded upper bound (official
+    // capability is much higher and long answers are continued client-side).
+    defaultMaxTokens: 8192,
+    maxOutputTokens: 32768
   },
   openai: {
     label: 'GPT',
@@ -34,7 +39,10 @@ export const AI_PROVIDERS = {
     envKey: 'OPENAI_API_KEY',
     url: 'https://api.openai.com/v1/chat/completions',
     defaultModel: 'gpt-4o-mini',
-    models: ['gpt-4o-mini', 'gpt-4o']
+    models: ['gpt-4o-mini', 'gpt-4o'],
+    // gpt-4o-mini / gpt-4o officially support up to 16,384 output tokens.
+    defaultMaxTokens: 8192,
+    maxOutputTokens: 16384
   }
 };
 

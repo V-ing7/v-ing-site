@@ -18,8 +18,8 @@
   var WORKER_API = (function(){
     // 智能判断：在 Cloudflare Pages 上用同源，其他域名（如 GitHub Pages）跨域调用
     var host = window.location.hostname;
-    if (host === 'v-ing-site.pages.dev' || host === 'localhost' || host === '127.0.0.1') {
-      return ''; // 同源
+    if (host === 'v-ing-site.pages.dev' || host === 'localhost' || host === '127.0.0.1' || /(^|\.)workers\.dev$/.test(host)) {
+      return ''; // 同源（含 Cloudflare 预览环境）
     }
     return 'https://v-ing-site.pages.dev'; // 跨域到 Cloudflare Pages
   })();
@@ -2153,8 +2153,9 @@
   // The transcript lives in D1 behind /api/v-ing-ai-chat, so a refresh or a
   // different device picks the conversation back up. Only plain user/assistant
   // text is stored — tool-call plumbing never leaves the browser.
-  var AI_CHAT_MAX_MESSAGES=40;
-  var AI_CHAT_MAX_CHARS=20000;
+  var AI_CHAT_MAX_MESSAGES=80;
+  var AI_CHAT_MAX_CHARS=48000;
+  var AI_CHAT_MAX_MESSAGE_CHARS=12000;
 
   function aiChatPayload(){
     var all=[];
@@ -2162,10 +2163,13 @@
       var m=aiMessages[i];
       if(!m||(m.role!=='user'&&m.role!=='assistant'))continue;
       if(typeof m.content!=='string'||!m.content)continue;
-      all.push({role:m.role,content:m.content});
+      var content=m.content.length>AI_CHAT_MAX_MESSAGE_CHARS
+        ? m.content.slice(0,AI_CHAT_MAX_MESSAGE_CHARS)+'\n…（内容过长，已截断保存）'
+        : m.content;
+      all.push({role:m.role,content:content});
     }
     // Keep the newest turns only, capped on both count and characters so the
-    // restored conversation still fits the /api/v-ing-ai size limits.
+    // restored conversation still fits the /api/v-ing-ai-chat limits.
     var out=[];
     var total=0;
     for(var j=all.length-1;j>=0;j--){
@@ -2217,18 +2221,27 @@
     });
   }
 
+  function aiPersistChatNow(){
+    if(aiChatSaveTimer){clearTimeout(aiChatSaveTimer);aiChatSaveTimer=null;}
+    if(!isWsUnlocked())return;
+    var pwd=_getWsPassword();
+    if(!pwd)return;
+    try{
+      fetch(WORKER_API+'/api/v-ing-ai-chat',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','X-Password':pwd},
+        body:JSON.stringify({messages:aiChatPayload()}),
+        keepalive:true
+      }).catch(function(){});
+    }catch(e){}
+  }
+
   function aiPersistChat(){
     if(!isWsUnlocked())return;
     if(aiChatSaveTimer)clearTimeout(aiChatSaveTimer);
     aiChatSaveTimer=setTimeout(function(){
       aiChatSaveTimer=null;
-      var pwd=_getWsPassword();
-      if(!pwd)return;
-      fetch(WORKER_API+'/api/v-ing-ai-chat',{
-        method:'POST',
-        headers:{'Content-Type':'application/json','X-Password':pwd},
-        body:JSON.stringify({messages:aiChatPayload()})
-      }).catch(function(){});
+      aiPersistChatNow();
     },600);
   }
 
@@ -2750,13 +2763,320 @@
     var zh=lang==='zh';
     if(kind==='auth')return zh?'密码已失效，请重新解锁工作台。':'Session expired. Please unlock the workspace again.';
     if(kind==='rate')return zh?'请求太频繁，请稍后再试。':'Too many requests, please try again shortly.';
+    if(kind==='busy')return zh?'服务暂时繁忙，请稍后重试。':'The service is temporarily busy. Please try again shortly.';
     if(kind==='config')return zh?aiProviderLabel()+' 的 API Key 无效或未配置，请到「工作台 → 设置」更换。':'The '+aiProviderLabel()+' API key is missing or invalid. Update it in Workspace → Settings.';
     if(kind==='model'){
       var d=(err&&err.detail)?' '+err.detail:'';
       return zh?'当前模型不可用，请到「工作台 → 设置」更换模型，或检查接口地址与令牌分组。'+d:'The current model is unavailable. Pick another model in Workspace → Settings, or check the base URL and token group.'+d;
     }
-    if(kind==='network')return zh?'连接失败，请检查网络后重试。':'Connection failed. Check your network and retry.';
-    return zh?'Vmi 暂时无法回复，请稍后重试。':'Vmi is unavailable. Please try again.';
+    if(kind==='network')return zh?'网络连接异常，请检查网络后重试。':'Network connection failed. Check your network and retry.';
+    if(kind==='timeout')return zh?'请求超时，请稍后重试。':'The request timed out. Please try again.';
+    if(kind==='parse')return zh?'返回内容解析失败，请重试。':'Failed to parse the response. Please retry.';
+    if(kind==='empty')return zh?'模型没有返回内容，请重试。':'The model returned an empty reply. Please retry.';
+    if(kind==='interrupted')return zh?'回复生成中断，请重试。':'The reply was interrupted. Please retry.';
+    if(kind==='content_filter')return zh?'回复内容被模型安全策略过滤，已保留可显示部分。':'The reply was filtered by the model safety policy; the visible part was kept.';
+    if(kind==='truncated')return zh?'回复较长，已达到自动续写上限，当前内容可能未完整。':'The reply reached the automatic continuation limit and may be incomplete.';
+    if(kind==='tool_limit')return zh?'连续工具调用已达上限，未能生成最终回复。':'Tool-call rounds reached the limit before a final reply could be generated.';
+    if(kind==='bad_request')return zh?'请求内容异常，请检查后重试。':'The request was rejected as invalid. Please check and retry.';
+    if(kind==='canceled')return zh?'已取消生成。':'Generation canceled.';
+    return zh?'出现未知错误，请稍后重试。':'An unknown error occurred. Please try again.';
+  }
+
+  /* ---------- Vmi request diagnostics / retry / cancel helpers ---------- */
+  // Idle (no SSE activity) timeout. Kept as an idle watchdog rather than a
+  // total-duration cap, so long but active answers are never killed. 60s gives
+  // slow reasoning / relay first tokens more room while still bounding stalls.
+  var AI_REQUEST_IDLE_TIMEOUT_MS=60000;
+  var AI_MAX_AUTO_RETRIES=2;
+  var AI_RETRY_BASE_DELAY_MS=800;
+  // Unified budget for automatic length continuations + partial recovery
+  // continuations per user turn. Bounded to prevent infinite loops/cost.
+  var AI_MAX_CONTINUATIONS=2;
+  var AI_CONTINUATION_TAIL_CHARS=2500;
+  var AI_TOOL_RESULT_MAX_CHARS=6000;
+  // Context limits mirrored from functions/api/v-ing-ai.js. The browser trims
+  // before every request so long conversations/tool results don't hit 400s.
+  var AI_REQUEST_MAX_MESSAGES=80;
+  var AI_REQUEST_MAX_TOTAL_CHARS=48000;
+  var AI_REQUEST_MAX_MESSAGE_CHARS=12000;
+  var aiLogBuffer=[];
+  var aiSessionMemId='';
+  var aiActiveRequest=null;
+  var aiActiveTurnCancel=null;
+  var aiPageIsUnloading=false;
+  var aiStopBtn=document.getElementById('aiStopBtn');
+
+  function aiGetTimeoutMs(){
+    try{
+      if((location.hostname==='localhost'||location.hostname==='127.0.0.1')&&Number(window.__VMI_TEST_TIMEOUT_MS)>=300){
+        return Number(window.__VMI_TEST_TIMEOUT_MS);
+      }
+    }catch(e){}
+    return AI_REQUEST_IDLE_TIMEOUT_MS;
+  }
+  function aiGetMaxContinuations(){
+    try{
+      if((location.hostname==='localhost'||location.hostname==='127.0.0.1')&&window.__VMI_MAX_CONTINUATIONS!=null){
+        var v=Number(window.__VMI_MAX_CONTINUATIONS);
+        if(isFinite(v)&&v>=0&&v<=5)return Math.floor(v);
+      }
+    }catch(e){}
+    return AI_MAX_CONTINUATIONS;
+  }
+  function aiGetSessionId(){
+    var k='ving-vmi-session-id';
+    try{
+      var v=sessionStorage.getItem(k);
+      if(v&&/^[A-Za-z0-9_-]{6,80}$/.test(v))return v;
+      v='sess_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+      sessionStorage.setItem(k,v);
+      return v;
+    }catch(e){
+      if(!aiSessionMemId)aiSessionMemId='sess_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+      return aiSessionMemId;
+    }
+  }
+  function aiNewRequestId(){
+    return 'req_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+  }
+  function aiSanitizeLogText(v,maxLen){
+    var s=String(v==null?'':v);
+    s=s.replace(/sk-[A-Za-z0-9_-]{8,}/g,'sk-***');
+    s=s.replace(/Bearer\s+[A-Za-z0-9._-]+/gi,'Bearer ***');
+    s=s.replace(/\s+/g,' ').trim();
+    return maxLen?s.slice(0,maxLen):s;
+  }
+  function aiLogEvent(level,fields){
+    try{
+      fields=fields||{};
+      var entry={
+        ts:new Date().toISOString(),
+        source:'client',
+        level:level||'error',
+        sessionId:aiGetSessionId(),
+        requestId:fields.requestId||'',
+        apiStatus:fields.apiStatus==null?null:fields.apiStatus,
+        errorType:fields.errorType||'',
+        errorMessage:aiSanitizeLogText(fields.errorMessage||'',200),
+        durationMs:fields.durationMs==null?null:fields.durationMs,
+        upstreamStatus:fields.upstreamStatus==null?null:fields.upstreamStatus,
+        attempt:fields.attempt==null?null:fields.attempt,
+        model:fields.model||'',
+        provider:fields.provider||aiProvider,
+        page:(typeof currentView==='string'?currentView:''),
+        visibility:(typeof document!=='undefined'&&document.visibilityState)?document.visibilityState:'',
+        finishReason:fields.finishReason||'',
+        stage:fields.stage||'',
+        continuationCount:fields.continuationCount==null?null:fields.continuationCount,
+        recovered:fields.recovered===true,
+        sawDone:typeof fields.sawDone==='boolean'?fields.sawDone:null,
+        maxTokens:fields.maxTokens==null?null:fields.maxTokens,
+        actualModel:fields.actualModel||''
+      };
+      aiLogBuffer.push(entry);
+      if(aiLogBuffer.length>80)aiLogBuffer.shift();
+      try{ window.__vmiLogBuffer=aiLogBuffer; }catch(e){}
+      if(level==='error')console.error('[vmi-ai]',entry);
+      else console.warn('[vmi-ai]',entry);
+      // Forward sanitized diagnostics to the same-origin log endpoint. Only
+      // IDs / status / error codes / finish reasons are sent — never message
+      // content or keys. Normal stop replies are not forwarded to avoid noise.
+      var forward=level==='error'||!!fields.errorType||((fields.continuationCount||0)>0)||(!!fields.finishReason&&fields.finishReason!=='stop');
+      if(forward&&typeof fetch==='function'){
+        try{
+          fetch(WORKER_API+'/api/v-ing-ai-log',{
+            method:'POST',
+            headers:{'Content-Type':'text/plain;charset=UTF-8'},
+            body:JSON.stringify(entry),
+            keepalive:true
+          }).catch(function(){});
+        }catch(e){}
+      }
+    }catch(e){}
+  }
+  function aiMkError(kind,props){
+    var e=new Error(kind);
+    e.kind=kind;
+    if(props){
+      for(var k in props){
+        if(Object.prototype.hasOwnProperty.call(props,k))e[k]=props[k];
+      }
+    }
+    return e;
+  }
+  function aiIsRetryableKind(kind){
+    return kind==='network'||kind==='timeout'||kind==='busy'||kind==='empty'||kind==='interrupted';
+  }
+  function aiClassifyHttp(status,json,headers){
+    var code=(json&&typeof json.error==='string')?json.error:'';
+    var detail=(json&&json.detail)?String(json.detail):'';
+    var upstreamStatus=null;
+    try{
+      var us=headers&&headers.get?headers.get('X-Upstream-Status'):null;
+      if(us!=null&&us!==''){ var n=parseInt(us,10); if(isFinite(n))upstreamStatus=n; }
+    }catch(e){}
+    var retryAfter=0;
+    if(json&&Number(json.retryAfter)>0)retryAfter=Number(json.retryAfter);
+    else{
+      try{
+        var ra=headers&&headers.get?headers.get('Retry-After'):null;
+        if(ra&&Number(ra)>0)retryAfter=Number(ra);
+      }catch(e){}
+    }
+    var kind='unknown',retryable=false;
+    if(status===403||code==='Unauthorized'){ kind='auth'; }
+    else if(code==='Invalid key'||code==='AI not configured'){ kind='config'; }
+    else if(code==='Model unavailable'){ kind='model'; }
+    else if(status===429||code==='Too many requests'||code==='Upstream busy'){ kind='busy'; retryable=true; }
+    else if(code==='Upstream timeout'){ kind='timeout'; retryable=true; }
+    else if(code==='Upstream error'||code==='Upstream unavailable'){ kind='busy'; retryable=true; }
+    else if(code==='Upstream rejected request'){ kind='bad_request'; detail=detail||code; }
+    else if(status===409||code==='Duplicate request'){ kind='busy'; retryable=false; }
+    else if(status===408||status===504){ kind='timeout'; retryable=true; }
+    else if(status>=500){ kind='busy'; retryable=true; }
+    else if(status===401){ kind='config'; }
+    else if(status===400||status===413||status===415||status===422){ kind='bad_request'; detail=detail||code; }
+    else if(code&&/^(Invalid |Message |Conversation |Too many|Payload )/.test(code)){ kind='bad_request'; }
+    return aiMkError(kind,{
+      apiStatus:status,
+      upstreamStatus:upstreamStatus,
+      detail:aiSanitizeLogText(detail,160),
+      errorCode:code||('http_'+status),
+      retryable:retryable,
+      retryAfter:retryAfter
+    });
+  }
+  function aiNormalizeError(err){
+    err=err||{};
+    var name=err.name||'';
+    var kind=err.kind||'';
+    if(err.canceled||(name==='AbortError'&&err.canceled===true)){
+      kind='canceled';
+    }else if(name==='AbortError'){
+      kind=err.timedOut?'timeout':'canceled';
+      if(!err.timedOut)err.canceled=true;
+    }else if(!kind){
+      if(name==='TypeError'||/failed to fetch|networkerror|network error|load failed|fetch failed/i.test(String(err.message||''))){
+        kind='network';
+      }else if(err.message==='parse'){
+        kind='parse';
+      }else if(err.message==='empty'){
+        kind='empty';
+      }else if(err.message==='interrupted'){
+        kind='interrupted';
+      }else if(err.message==='upstream'){
+        kind='busy';
+      }else if(err.message==='auth'||err.message==='rate'||err.message==='config'||err.message==='model'){
+        kind=err.message==='rate'?'busy':err.message;
+      }else{
+        kind='unknown';
+      }
+    }
+    var retryable=(typeof err.retryable==='boolean')?err.retryable:aiIsRetryableKind(kind);
+    if(kind==='canceled'||kind==='auth'||kind==='config'||kind==='model'||kind==='parse'||kind==='bad_request'||kind==='content_filter'||kind==='truncated'||kind==='tool_limit')retryable=false;
+    return {
+      kind:kind,
+      retryable:retryable,
+      canceled:!!err.canceled||kind==='canceled',
+      detail:err.detail||'',
+      apiStatus:(err.apiStatus==null?null:err.apiStatus),
+      upstreamStatus:(err.upstreamStatus==null?null:err.upstreamStatus),
+      errorCode:err.errorCode||'',
+      errorMessage:aiSanitizeLogText(err.detail||err.message||kind,200),
+      retryAfter:Number(err.retryAfter)||0
+    };
+  }
+  function aiSetTurnState(state){
+    try{ if(aiDock)aiDock.setAttribute('data-vmi-state',state||'idle'); }catch(e){}
+    window.__vmiTurnState=state||'idle';
+  }
+  function aiSetGeneratingUI(on){
+    if(aiStopBtn)aiStopBtn.hidden=!on;
+    if(aiChatSendBtn)aiChatSendBtn.disabled=!!on;
+  }
+  function aiCancelActiveTurn(){
+    if(typeof aiActiveTurnCancel==='function'){
+      try{ aiActiveTurnCancel(); }catch(e){}
+    }
+  }
+  function aiAddTurnNotice(kind,text,ctx,opts){
+    if(!aiChatLog)return null;
+    opts=opts||{};
+    var zh=lang==='zh';
+    var item=document.createElement('div');
+    item.className='ai-msg-item ai-msg-item-'+(kind==='error'?'error':'notice');
+    item.setAttribute('data-state',kind==='error'?'failed':(kind==='canceled'?'canceled':'notice'));
+    var el=document.createElement('div');
+    el.className='ai-msg ai-msg-'+(kind==='error'?'error':'notice');
+    var body=document.createElement('div');
+    body.className='ai-msg-body';
+    body.textContent=text;
+    el.appendChild(body);
+    item.appendChild(el);
+    if(kind==='error'||kind==='canceled'){
+      var actions=document.createElement('div');
+      actions.className='ai-turn-actions';
+      var partial=typeof opts.partial==='string'?opts.partial:'';
+      if(partial.trim()&&typeof opts.onContinue==='function'){
+        var contBtn=document.createElement('button');
+        contBtn.type='button';
+        contBtn.className='ai-continue-btn';
+        contBtn.innerHTML=AI_ICONS.continue+'<span class="ai-continue-label">'+(zh?'继续生成':'Continue')+'</span>';
+        contBtn.setAttribute('aria-label',zh?'继续生成剩余内容':'Continue generating');
+        contBtn.addEventListener('click',function(){
+          if(aiBusy)return;
+          try{ opts.onContinue(); }catch(e){}
+        });
+        actions.appendChild(contBtn);
+      }
+      var btn=document.createElement('button');
+      btn.type='button';
+      btn.className='ai-retry-btn';
+      btn.innerHTML=AI_ICONS.retry+'<span class="ai-retry-label"></span>';
+      var lbl=btn.querySelector('.ai-retry-label');
+      if(lbl)lbl.textContent=(zh?'重新生成':'Regenerate');
+      btn.setAttribute('aria-label',zh?'重新生成本轮回复':'Regenerate this reply');
+      actions.appendChild(btn);
+      if(partial.trim()){
+        var copyBtn=document.createElement('button');
+        copyBtn.type='button';
+        copyBtn.className='ai-copy-partial-btn';
+        copyBtn.innerHTML=AI_ICONS.copy+'<span class="ai-copy-partial-label">'+(zh?'复制已有内容':'Copy partial')+'</span>';
+        copyBtn.setAttribute('aria-label',zh?'复制已生成内容':'Copy generated content');
+        copyBtn.addEventListener('click',function(){
+          aiCopyPlain(partial).then(function(ok){
+            copyBtn.classList.toggle('copied',!!ok);
+            aiSetStatus(ok?(zh?'已复制已生成内容':'Copied generated content'):(zh?'复制失败，请检查浏览器剪贴板权限':'Copy failed. Check clipboard permission.'));
+          });
+        });
+        actions.appendChild(copyBtn);
+      }
+      item.appendChild(actions);
+    }
+    el._item=item;
+    item._rawText=text;
+    aiChatLog.appendChild(item);
+    if(ctx&&ctx.nodes)ctx.nodes.push(item);
+    aiScrollToEnd();
+    return item;
+  }
+  function aiUpdateRetryLabels(){
+    var zh=lang==='zh';
+    document.querySelectorAll('.ai-retry-label').forEach(function(lbl){
+      lbl.textContent=(zh?'重新生成':'Regenerate');
+    });
+    document.querySelectorAll('.ai-retry-btn').forEach(function(btn){
+      btn.setAttribute('aria-label',zh?'重新生成本轮回复':'Regenerate this reply');
+    });
+    document.querySelectorAll('.ai-continue-label').forEach(function(lbl){
+      lbl.textContent=(zh?'继续生成':'Continue');
+    });
+    document.querySelectorAll('.ai-continue-btn').forEach(function(btn){
+      btn.setAttribute('aria-label',zh?'继续生成剩余内容':'Continue generating');
+    });
+    document.querySelectorAll('.ai-copy-partial-label').forEach(function(lbl){
+      lbl.textContent=(zh?'复制已有内容':'Copy partial');
+    });
   }
 
   /* ---------- Vmi message rendering · Markdown / copy / quote ---------- */
@@ -2769,7 +3089,9 @@
     text:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h12"/><path d="M4 18h8"/></svg>',
     key:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8"/><path d="m16 7 2 2"/><path d="m14 9 2 2"/></svg>',
     desc:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10"/><path d="M7 13h7"/></svg>',
-    edit:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>'
+    edit:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+    retry:'<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
+    continue:'<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l10 8-10 8V4z"/><path d="M19 5v14"/></svg>'
   };
   var AI_QUOTE_HEAD='引用内容：';
   var aiQuoteText='';
@@ -3467,13 +3789,19 @@
     aiCopyMenu.style.top=Math.round(top)+'px';
   }
 
-  // Parse DeepSeek's OpenAI-compatible SSE stream, calling onDelta(text) for
-  // every token chunk. Resolves with { text, toolCalls } — toolCalls are the
-  // function calls the model asked for, already reassembled from deltas.
-  function aiConsumeStream(res,onDelta){
+  // Parse OpenAI/DeepSeek-compatible SSE streams. Calls onDelta(text) for every
+  // token chunk. Resolves with { text, toolCalls, finishReason, sawDone,
+  // dataEvents, parseErrors } so callers can distinguish a normal stop from
+  // length truncation, content filtering, or an interrupted stream.
+  function aiConsumeStream(res,onDelta,opts){
+    opts=opts||{};
     return new Promise(function(resolve,reject){
       if(!res.body||!res.body.getReader){
-        return res.text().then(function(t){ resolve({text:t,toolCalls:[]}); },reject);
+        return res.text().then(function(t){
+          if(!t||!String(t).trim())return resolve({text:'',toolCalls:[],finishReason:'',sawDone:false,dataEvents:0,parseErrors:0});
+          var e=aiMkError('parse',{apiStatus:200,errorCode:'no_stream_body',detail:'response body is not readable',retryable:false});
+          reject(e);
+        },reject);
       }
       var reader=res.body.getReader();
       var decoder=new TextDecoder('utf-8');
@@ -3481,61 +3809,126 @@
       var full='';
       var toolCalls=[];
       var finished=false;
+      var sawDone=false;
+      var finishReason='';
+      var parseErrors=0;
+      var dataEvents=0;
+      function callActivity(){
+        if(typeof opts.onActivity==='function'){
+          try{ opts.onActivity(); }catch(e){}
+        }
+      }
       function finish(err){
         if(finished)return;
         finished=true;
         // Release the response body explicitly: stopping at [DONE] without
         // cancelling leaves the connection open and shows up as ERR_ABORTED.
         try{ if(reader.cancel)reader.cancel().catch(function(){}); }catch(e){}
-        if(err)reject(err); else resolve({text:full,toolCalls:toolCalls.filter(function(c){return !!c;})});
+        if(err)reject(err);
+        else resolve({
+          text:full,
+          toolCalls:toolCalls.filter(function(c){return !!c;}),
+          finishReason:finishReason,
+          sawDone:sawDone,
+          dataEvents:dataEvents,
+          parseErrors:parseErrors
+        });
+      }
+      function processBlock(block){
+        var lines=block.split('\n');
+        for(var j=0;j<lines.length;j++){
+          var line=lines[j].trim();
+          if(!line)continue;
+          if(line.charAt(0)===':'){ callActivity(); continue; }
+          if(line.indexOf('data:')!==0)continue;
+          var data=line.slice(5).trim();
+          if(!data)continue;
+          if(data==='[DONE]'){ sawDone=true; finish(); return 'stop'; }
+          try{
+            var obj=JSON.parse(data);
+            dataEvents++;
+            callActivity();
+            if(obj&&obj.error){
+              var em=typeof obj.error==='string'?obj.error:(obj.error.message||'');
+              em=aiSanitizeLogText(em,160);
+              var ek='busy';
+              if(/分组|无可用渠道|没有该模型|模型.{0,8}(不存在|不可用|无权限)|model.{0,20}(not found|not exist|no available|unavailable|not allowed|not supported)/i.test(em))ek='model';
+              else if(/invalid.{0,12}key|unauthorized|incorrect api key|authentication/i.test(em))ek='config';
+              else if(/rate|quota|limit|too many|繁忙|throttl/i.test(em))ek='busy';
+              var ee=aiMkError(ek,{
+                apiStatus:200,upstreamStatus:200,detail:em,errorCode:'sse_error',
+                retryable:ek==='busy'
+              });
+              finish(ee);
+              return 'stop';
+            }
+            var choice=obj&&obj.choices&&obj.choices[0];
+            if(choice&&choice.finish_reason)finishReason=String(choice.finish_reason);
+            var d=choice&&choice.delta;
+            if(d){
+              if(typeof d.content==='string'&&d.content){
+                full+=d.content;
+                onDelta(d.content);
+              }
+              // Tool calls stream as fragments: the first chunk carries
+              // id/name, later chunks only append argument text.
+              if(Array.isArray(d.tool_calls)){
+                for(var k=0;k<d.tool_calls.length;k++){
+                  var part=d.tool_calls[k];
+                  if(!part)continue;
+                  var idx=(typeof part.index==='number')?part.index:k;
+                  if(!toolCalls[idx])toolCalls[idx]={id:'',type:'function',function:{name:'',arguments:''}};
+                  if(part.id)toolCalls[idx].id=part.id;
+                  if(part.function){
+                    if(part.function.name)toolCalls[idx].function.name+=part.function.name;
+                    if(part.function.arguments)toolCalls[idx].function.arguments+=part.function.arguments;
+                  }
+                }
+              }
+            }
+          }catch(e){
+            // Count real malformed JSON payload lines; comments/blank lines are skipped above.
+            parseErrors++;
+          }
+        }
+        return 'ok';
       }
       function pump(){
         reader.read().then(function(r){
           if(finished)return;
-          if(r.done){ finish(); return; }
-          buffer+=decoder.decode(r.value,{stream:true});
+          if(r.done){
+            // Flush any remaining bytes held by the streaming UTF-8 decoder.
+            try{ buffer+=decoder.decode(); }catch(e){}
+            if(buffer&&buffer.trim()){
+              var tail=buffer;
+              buffer='';
+              processBlock(tail);
+              if(finished)return;
+            }
+            var cleanFinish=finishReason==='stop'||finishReason==='tool_calls'||finishReason==='length'||finishReason==='function_call'||finishReason==='content_filter';
+            if(parseErrors>0&&!full&&!toolCalls.length){
+              finish(aiMkError('parse',{apiStatus:200,errorCode:'sse_parse',detail:'malformed SSE payload',retryable:false}));
+              return;
+            }
+            if(!sawDone&&!cleanFinish){
+              finish(aiMkError('interrupted',{
+                apiStatus:200,upstreamStatus:200,errorCode:'stream_incomplete',
+                detail:'stream ended before completion',retryable:true
+              }));
+              return;
+            }
+            finish();
+            return;
+          }
+          buffer=(buffer+decoder.decode(r.value,{stream:true})).replace(/\r\n/g,'\n');
           var blocks=buffer.split('\n\n');
           buffer=blocks.pop();
           for(var i=0;i<blocks.length;i++){
-            var lines=blocks[i].split('\n');
-            for(var j=0;j<lines.length;j++){
-              var line=lines[j].trim();
-              if(line.indexOf('data:')!==0)continue;
-              var data=line.slice(5).trim();
-              if(!data)continue;
-              if(data==='[DONE]'){ finish(); return; }
-              try{
-                var obj=JSON.parse(data);
-                if(obj.error){ finish(new Error('upstream')); return; }
-                var choice=obj.choices&&obj.choices[0];
-                var d=choice&&choice.delta;
-                if(d){
-                  if(typeof d.content==='string'&&d.content){
-                    full+=d.content;
-                    onDelta(d.content);
-                  }
-                  // Tool calls stream as fragments: the first chunk carries
-                  // id/name, later chunks only append argument text.
-                  if(Array.isArray(d.tool_calls)){
-                    for(var k=0;k<d.tool_calls.length;k++){
-                      var part=d.tool_calls[k];
-                      if(!part)continue;
-                      var idx=(typeof part.index==='number')?part.index:k;
-                      if(!toolCalls[idx])toolCalls[idx]={id:'',type:'function',function:{name:'',arguments:''}};
-                      if(part.id)toolCalls[idx].id=part.id;
-                      if(part.function){
-                        if(part.function.name)toolCalls[idx].function.name+=part.function.name;
-                        if(part.function.arguments)toolCalls[idx].function.arguments+=part.function.arguments;
-                      }
-                    }
-                  }
-                }
-              }catch(e){ /* keep-alive / non-JSON line */ }
-            }
+            processBlock(blocks[i]);
+            if(finished)return;
           }
           pump();
         }).catch(function(err){
-          if(err&&err.name==='AbortError'){ finish(); return; }
           finish(err);
         });
       }
@@ -3545,6 +3938,9 @@
 
   function aiResetComposer(){
     aiBusy=false;
+    aiActiveRequest=null;
+    aiActiveTurnCancel=null;
+    if(aiStopBtn)aiStopBtn.hidden=true;
     if(aiChatSendBtn)aiChatSendBtn.disabled=false;
     aiSetStatus('');
     aiPersistChat();
@@ -4031,11 +4427,242 @@
     if(quote)aiClearQuote();
     aiSaveDraftNow();
 
+    var ctx={baseMessages:aiMessages.slice(),nodes:[]};
+    aiStartChatGeneration(ctx);
+  }
+
+  /* ---------- Context budget helpers (client-side, mirrors backend limits) ---------- */
+  function aiTruncateWithMarker(text,maxLen,marker){
+    var s=String(text==null?'':text);
+    if(s.length<=maxLen)return s;
+    marker=marker||'\n…（内容过长，已截断）';
+    var keep=Math.max(0,maxLen-marker.length);
+    return s.slice(0,keep)+marker.slice(0,Math.max(0,maxLen-keep));
+  }
+
+  function aiSerializeToolResult(result){
+    var txt;
+    try{ txt=JSON.stringify(result==null?{}:result); }catch(e){ txt='{"ok":false,"error":"serialize_failed"}'; }
+    if(typeof txt!=='string')txt=String(txt);
+    if(txt.length<=AI_TOOL_RESULT_MAX_CHARS)return txt;
+    var marker='\n…（工具结果过长，已截断，原长度 '+txt.length+' 字符）';
+    return aiTruncateWithMarker(txt,AI_TOOL_RESULT_MAX_CHARS,marker);
+  }
+
+  function aiSumMsgChars(list){
+    var n=0;
+    for(var i=0;i<list.length;i++)n+=String(list[i].content||'').length;
+    return n;
+  }
+
+  // Prepare the exact messages sent to /api/v-ing-ai so long conversations and
+  // oversized tool results never hit backend validation (400) errors.
+  // Keeps whole user turns, preserves tool-call chains, never mutates aiMessages.
+  function aiPrepareRequestMessages(source,opts){
+    opts=opts||{};
+    var maxMsgs=opts.maxMessages||AI_REQUEST_MAX_MESSAGES;
+    var maxTotal=opts.maxTotalChars||AI_REQUEST_MAX_TOTAL_CHARS;
+    var maxMsg=opts.maxMessageChars||AI_REQUEST_MAX_MESSAGE_CHARS;
+    var src=Array.isArray(source)?source:[];
+    var normalized=[];
+    var truncatedCount=0;
+    for(var i=0;i<src.length;i++){
+      var m=src[i];
+      if(!m||typeof m!=='object')continue;
+      if(m.role==='tool'){
+        if(typeof m.tool_call_id!=='string'||!m.tool_call_id)continue;
+        var tc=String(m.content==null?'':m.content);
+        var capped=aiTruncateWithMarker(tc,Math.min(AI_TOOL_RESULT_MAX_CHARS,maxMsg),'\n…（工具结果过长，已截断）');
+        if(capped!==tc)truncatedCount++;
+        normalized.push({role:'tool',tool_call_id:m.tool_call_id,content:capped||'(empty)'});
+        continue;
+      }
+      if(m.role==='assistant'&&Array.isArray(m.tool_calls)&&m.tool_calls.length){
+        var calls=[];
+        for(var k=0;k<m.tool_calls.length;k++){
+          var tcm=m.tool_calls[k];
+          if(!tcm||!tcm.function)continue;
+          var args=typeof tcm.function.arguments==='string'?tcm.function.arguments:'{}';
+          if(args.length>12000)args=args.slice(0,12000);
+          calls.push({id:String(tcm.id||('call_'+k)),type:'function',function:{name:String(tcm.function.name||''),arguments:args}});
+        }
+        if(!calls.length)continue;
+        var ac=String(m.content==null?'':m.content);
+        var acCapped=aiTruncateWithMarker(ac,maxMsg,'\n…（内容过长，已截断）');
+        if(acCapped!==ac)truncatedCount++;
+        normalized.push({role:'assistant',content:acCapped,tool_calls:calls});
+        continue;
+      }
+      if(m.role==='user'||m.role==='assistant'||m.role==='system'){
+        var content=String(m.content==null?'':m.content);
+        if(!content)continue;
+        var cappedText=aiTruncateWithMarker(content,maxMsg,'\n…（内容过长，已截断）');
+        if(cappedText!==content)truncatedCount++;
+        normalized.push({role:m.role,content:cappedText});
+      }
+    }
+
+    // Group into user turns; keep the newest turn and as many previous complete
+    // turns as fit inside count + character budgets.
+    var segments=[];
+    var cur=null;
+    for(var n=0;n<normalized.length;n++){
+      var nm=normalized[n];
+      if(nm.role==='user'){
+        cur=[nm];
+        segments.push(cur);
+      }else{
+        if(!cur){ cur=[]; segments.push(cur); }
+        cur.push(nm);
+      }
+    }
+    // Prefer starting from a real user turn (drop leading assistant/tool-only segment).
+    while(segments.length&&segments[0].length&&segments[0][0].role!=='user')segments.shift();
+    if(!segments.length)return {messages:[],droppedTurns:0,truncatedCount:truncatedCount};
+
+    var selected=[];
+    var count=0,total=0;
+    var lastSeg=segments[segments.length-1];
+    // Last segment may exceed message count only in extreme tool loops.
+    var lastCopy=lastSeg.slice();
+    while(lastCopy.length>maxMsgs){ lastCopy.shift(); }
+    // Ensure last segment still contains the latest user message when possible.
+    selected.push(lastCopy);
+    count=lastCopy.length;
+    total=aiSumMsgChars(lastCopy);
+    for(var s=segments.length-2;s>=0;s--){
+      var seg=segments[s];
+      var sl=aiSumMsgChars(seg);
+      if(count+seg.length>maxMsgs)break;
+      if(total+sl>maxTotal)break;
+      selected.unshift(seg);
+      count+=seg.length;
+      total+=sl;
+    }
+    var out=[];
+    for(var si=0;si<selected.length;si++)for(var mi=0;mi<selected[si].length;mi++)out.push(selected[si][mi]);
+
+    // If the single current turn alone exceeds the total character budget,
+    // shrink the largest tool/assistant messages (never silently drop the user
+    // request). This mainly protects against many huge tool results.
+    var guard=0;
+    while(total>maxTotal&&guard<40){
+      guard++;
+      var bestIdx=-1,bestLen=200;
+      for(var oi=0;oi<out.length;oi++){
+        var om=out[oi];
+        if(om.role==='user')continue; // keep user request intact
+        var len=String(om.content||'').length;
+        if(len>bestLen){ bestLen=len; bestIdx=oi; }
+      }
+      if(bestIdx<0)break;
+      var target=Math.max(180,bestLen-(total-maxTotal)-40);
+      var old=String(out[bestIdx].content||'');
+      var next=aiTruncateWithMarker(old,target,'…（过长已截断）');
+      total-=old.length-next.length;
+      out[bestIdx]=Object.assign({},out[bestIdx],{content:next});
+      truncatedCount++;
+    }
+    // Final fail-safe: if still over budget, drop oldest messages while
+    // keeping the latest user message and at least one message.
+    var lastUserIdx=-1;
+    for(var ui=out.length-1;ui>=0;ui--){ if(out[ui].role==='user'){ lastUserIdx=ui; break; } }
+    while(total>maxTotal&&out.length>1){
+      var dropIdx=lastUserIdx>0?0:-1;
+      if(dropIdx<0)break;
+      var dropped=out.shift();
+      total-=String(dropped.content||'').length;
+      lastUserIdx--;
+    }
+    while(out.length&&out[0].role!=='user')out.shift();
+    var droppedTurns=segments.length-selected.length;
+    if((out.length>maxMsgs))out=out.slice(-maxMsgs);
+    return {messages:out,droppedTurns:droppedTurns>0?droppedTurns:0,truncatedCount:truncatedCount};
+  }
+
+  function aiBuildContinuationPrompt(existingText,kind){
+    var zh=lang==='zh';
+    var tail=String(existingText||'').slice(-AI_CONTINUATION_TAIL_CHARS);
+    var head;
+    if(kind==='recovery'){
+      head=zh
+        ? '[续写恢复指令] 上一次回复在生成途中中断。请紧接着下面已输出内容的末尾继续输出剩余内容。严格要求：不要重复已经输出的任何文字、标题、编号、列表或代码块，不要重新开始回答，不要解释，不要调用任何工具；如果内容已经完整结束，请不要输出任何内容。'
+        : '[Continuation recovery] The previous reply was interrupted mid-stream. Continue exactly from the end of the already generated text below. Strictly do not repeat any existing text, headings, numbering, lists or code blocks, do not restart, do not explain, and do not call tools; if the reply is already complete, output nothing.';
+    }else{
+      head=zh
+        ? '[自动续写指令] 上一段回复因为单次输出长度限制被截断。请紧接着下面已输出内容的末尾继续输出剩余内容。严格要求：不要重复已经输出的任何文字、标题、编号、列表或代码块，不要重新开始回答，不要解释，不要调用任何工具；如果内容已经完整结束，请不要输出任何内容。'
+        : '[Continuation] The previous reply was cut off by the single-response output limit. Continue exactly from the end of the already generated text below. Strictly do not repeat any existing text, headings, numbering, lists or code blocks, do not restart, do not explain, and do not call tools; if the reply is already complete, output nothing.';
+    }
+    return head+'\n\n'+(zh?'已输出内容的末尾（仅供衔接，不要原样重复）：':'End of already generated text (for continuity only; do not repeat):')+'\n'+tail;
+  }
+
+  function aiBuildContinuationMessages(contextMessages,existingText,kind){
+    var prompt=aiBuildContinuationPrompt(existingText,kind);
+    var prepared=aiPrepareRequestMessages(contextMessages,{
+      maxMessages:Math.max(1,AI_REQUEST_MAX_MESSAGES-1),
+      maxTotalChars:Math.max(2000,AI_REQUEST_MAX_TOTAL_CHARS-prompt.length-16),
+      maxMessageChars:AI_REQUEST_MAX_MESSAGE_CHARS
+    });
+    var out=prepared.messages.slice();
+    out.push({role:'user',content:prompt});
+    return out;
+  }
+
+  function aiMergeContinuation(existing,addition){
+    existing=String(existing==null?'':existing);
+    addition=String(addition==null?'':addition);
+    if(!addition)return existing;
+    if(!existing)return addition;
+    var a=existing,b=addition;
+    // Model restarted the whole reply from the beginning.
+    if(a.length>=8&&b.startsWith(a))return a+b.slice(a.length);
+    if(b.length>=8&&a.endsWith(b))return a;
+    // Remove exact boundary overlap (largest suffix/prefix match >= 4 chars).
+    var max=Math.min(a.length,b.length,12000);
+    for(var k=max;k>=4;k--){
+      if(a.slice(a.length-k)===b.slice(0,k)){ b=b.slice(k); break; }
+    }
+    if(!b)return a;
+    // Remove duplicated leading lines already present at the end (headings,
+    // table headers, list items) to avoid repeated chapters.
+    var bLines=b.split('\n');
+    var aTrim=a.replace(/\s+$/,'');
+    var removed=0;
+    while(bLines.length>1&&removed<5){
+      var first=bLines[0].trim();
+      if(first.length<4)break;
+      var tailLines=aTrim.split('\n');
+      var lastLine='';
+      for(var ti=tailLines.length-1;ti>=0;ti--){ if(tailLines[ti].trim()){ lastLine=tailLines[ti].trim(); break; } }
+      if(first!==lastLine)break;
+      bLines.shift(); removed++;
+      if(bLines.length&&!bLines[0].trim())bLines.shift();
+    }
+    if(removed)b=bLines.join('\n');
+    return a+(b||'');
+  }
+
+  // Streaming generation turn with bounded auto-retry, idle timeout, cancel,
+  // structured error logging, manual retry, and duplicate-safe history restore.
+  function aiStartChatGeneration(ctx){
+    if(aiBusy)return;
+    var pwd=_getWsPassword();
+    if(!pwd){
+      aiOpenDock();
+      aiRefreshLockState();
+      aiSetStatus(aiErrorText('auth'));
+      return;
+    }
+    ctx=ctx||{baseMessages:aiMessages.slice(),nodes:[]};
+    if(!ctx.nodes)ctx.nodes=[];
+
     aiBusy=true;
-    if(aiChatSendBtn)aiChatSendBtn.disabled=true;
-    aiSetStatus('');
+    aiSetGeneratingUI(true);
+    aiSetTurnState('sending');
+    aiSetStatus(lang==='zh'?'正在生成回复…':'Generating reply…');
 
     var typing=aiShowTyping();
+    if(typing&&typing._item)typing._item.setAttribute('data-state','sending');
     var bubble=null;
     var pending='';
     var streamRaw='';
@@ -4043,6 +4670,22 @@
     var mdTrail=0;
     var lastMdPaint=0;
     var rounds=0;
+    var turnDone=false;
+    var turnCanceled=false;
+    var pendingDelayTimer=null;
+    var pendingDelayReject=null;
+    var continuationCount=0;
+    var continuationReasons=[];
+    var lastFinishReason='';
+    var lastActualModel='';
+    var lastMaxTokens=null;
+    var turnHadToolExecution=false;
+    var toolRoundsInTurn=0;
+    var turnStartedAt=Date.now();
+    var toolCallCache=(ctx&&ctx.toolResultCache)?ctx.toolResultCache:{};
+    if(ctx)ctx.toolResultCache=toolCallCache;
+    var activeContinuationText='';
+    var activeOrchestrator=null; // set per orchestration run (initial/manual continue)
 
     function clearTyping(){
       if(typing){
@@ -4072,7 +4715,6 @@
       if(!bubble||!pending)return;
       streamRaw+=pending;
       pending='';
-      // Throttle markdown re-render while streaming so long replies stay smooth.
       if(nowMs()-lastMdPaint>=70){
         if(mdTrail){ clearTimeout(mdTrail); mdTrail=0; }
         paintStream();
@@ -4092,124 +4734,914 @@
       if(!bubble){
         clearTyping();
         bubble=aiAddBubble('assistant','',{streaming:true});
+        if(bubble&&bubble._item){
+          bubble._item.setAttribute('data-state','sending');
+          ctx.nodes.push(bubble._item);
+        }
         streamRaw='';
         lastMdPaint=0;
       }
-      // Batch token appends into one DOM write per animation frame so a
-      // fast stream does not force a layout for every single character.
       pending+=delta;
       if(!rafId)rafId=requestAnimationFrame(flushDelta);
     }
 
-    function requestRound(){
+    function attachAbortFlags(err,flags){
+      if(err&&err.name==='AbortError'&&flags){
+        if(flags.canceled)err.canceled=true;
+        if(flags.timedOut)err.timedOut=true;
+      }
+      return err;
+    }
+
+    function attemptRound(roundIndex,attemptIndex,opts){
+      opts=opts||{};
+      var isContinuation=opts.mode==='continuation';
+      var stage=opts.stage||(isContinuation?'continuation':(roundIndex>0?'tool_followup':'chat'));
+      var requestId=aiNewRequestId();
+      var started=Date.now();
+      var timeoutMs=aiGetTimeoutMs();
       var controller=new AbortController();
-      var watchdog=setTimeout(function(){ controller.abort(); },60000);
+      var flags={canceled:false,timedOut:false,lastActivity:Date.now()};
+      var watchdog=null;
+      var active={controller:controller,flags:flags,requestId:requestId,attempt:attemptIndex,round:roundIndex,startedAt:started,stage:stage};
+      aiActiveRequest=active;
+      function armWatchdog(){
+        if(watchdog)clearTimeout(watchdog);
+        watchdog=setTimeout(function(){
+          if(flags.canceled)return;
+          flags.timedOut=true;
+          try{ controller.abort(); }catch(e){}
+        },timeoutMs);
+      }
+      function onActivity(){
+        flags.lastActivity=Date.now();
+        armWatchdog();
+      }
+      armWatchdog();
+      // Never hardcode a model name: the backend resolves the configured
+      // provider/model so custom relay & D1 settings stay authoritative.
+      var requestMessages=isContinuation
+        ? (opts.messages||[])
+        : aiPrepareRequestMessages(aiMessages).messages;
+      var reqBody={
+        messages:requestMessages,
+        provider:aiProvider,
+        tools_enabled:isContinuation?false:(rounds<AI_MAX_TOOL_ROUNDS),
+        page_state:aiPageState(),
+        requestId:requestId,
+        session_id:aiGetSessionId()
+      };
+      if(isContinuation){
+        reqBody.continuation=true;
+        reqBody.skip_memory_extract=true;
+      }
       return fetch(WORKER_API+'/api/v-ing-ai',{
         method:'POST',
-        headers:{'Content-Type':'application/json','X-Password':pwd},
-        body:JSON.stringify({
-          messages:aiMessages,
-          provider:aiProvider,
-          model:'deepseek-chat',
-          tools_enabled:rounds<AI_MAX_TOOL_ROUNDS,
-          page_state:aiPageState()
-        }),
+        headers:{
+          'Content-Type':'application/json',
+          'X-Password':pwd,
+          'X-Request-Id':requestId,
+          'X-Session-Id':aiGetSessionId()
+        },
+        body:JSON.stringify(reqBody),
         signal:controller.signal
       }).then(function(res){
         if(!res.ok){
-          clearTimeout(watchdog);
-          if(res.status===403)throw new Error('auth');
-          if(res.status===429)throw new Error('rate');
-          return res.json().then(function(j){
-            var e=(j&&j.error)||'';
-            if(e==='Invalid key'||e==='AI not configured')throw new Error('config');
-            if(e==='Model unavailable'){
-              var merr=new Error('model');
-              merr.detail=(j&&j.detail)||'';
-              throw merr;
+          return res.text().then(function(text){
+            var j=null;
+            try{ j=JSON.parse(text); }catch(e){}
+            var err;
+            if(j&&typeof j==='object'){
+              err=aiClassifyHttp(res.status,j,res.headers);
+            }else if(res.status===403){
+              err=aiMkError('auth',{apiStatus:403});
+            }else if(res.status===401){
+              err=aiMkError('config',{apiStatus:401});
+            }else if(res.status===429){
+              err=aiMkError('busy',{apiStatus:429,retryable:true});
+            }else if(res.status===408||res.status===504){
+              err=aiMkError('timeout',{apiStatus:res.status,retryable:true});
+            }else if(res.status>=500){
+              err=aiMkError('busy',{apiStatus:res.status,retryable:true,errorCode:'http_'+res.status});
+            }else{
+              err=aiMkError('parse',{apiStatus:res.status,errorCode:'non_json_error',detail:'non-JSON error response'});
             }
-            throw new Error('http');
-          },function(){
-            if(res.status===503)throw new Error('config');
-            throw new Error('http');
+            throw err;
           });
         }
-        return aiConsumeStream(res,onDelta).then(function(out){
-          clearTimeout(watchdog);
-          return out;
-        },function(err){
-          clearTimeout(watchdog);
-          throw err;
+        var ct='';
+        try{ ct=(res.headers.get('Content-Type')||'').toLowerCase(); }catch(e){}
+        if(ct.indexOf('text/event-stream')<0){
+          throw aiMkError('parse',{apiStatus:res.status,errorCode:'unexpected_content_type',detail:'unexpected content type'});
+        }
+        var streamDelta=typeof opts.onDelta==='function'?opts.onDelta:(isContinuation?function(){}:onDelta);
+        return aiConsumeStream(res,streamDelta,{onActivity:onActivity}).then(function(out){
+          var us=null,actualModel='',maxTok=null;
+          try{
+            var u=res.headers.get('X-Upstream-Status');
+            if(u){ var un=parseInt(u,10); if(isFinite(un))us=un; }
+            actualModel=res.headers.get('X-Actual-Model')||'';
+            var mt=parseInt(res.headers.get('X-Max-Tokens')||'',10);
+            if(isFinite(mt)&&mt>0)maxTok=mt;
+          }catch(e){}
+          if(actualModel)lastActualModel=actualModel;
+          if(maxTok!=null)lastMaxTokens=maxTok;
+          return {
+            text:out.text||'',
+            toolCalls:out.toolCalls||[],
+            finishReason:out.finishReason||'',
+            sawDone:!!out.sawDone,
+            parseErrors:out.parseErrors||0,
+            requestId:requestId,
+            durationMs:Date.now()-started,
+            apiStatus:res.status,
+            upstreamStatus:us,
+            actualModel:actualModel,
+            maxTokens:maxTok
+          };
         });
+      }).then(function(out){
+        if(watchdog)clearTimeout(watchdog);
+        if(aiActiveRequest===active)aiActiveRequest=null;
+        return out;
       },function(err){
-        clearTimeout(watchdog);
+        if(watchdog)clearTimeout(watchdog);
+        attachAbortFlags(err, flags);
+        if(aiActiveRequest===active)aiActiveRequest=null;
+        if(err){
+          err.requestId=requestId;
+          err.durationMs=Date.now()-started;
+          err.stage=stage;
+          if(!err.code)err.code=flags.timedOut?'idle_timeout':(flags.canceled?'canceled':'request_error');
+        }
         throw err;
       });
     }
 
-    function step(){
-      return requestRound().then(function(out){
-        flushNow();
-        if(out.toolCalls&&out.toolCalls.length&&rounds<AI_MAX_TOOL_ROUNDS){
-          rounds++;
-          if(bubble)aiFinalizeBubble(bubble,streamRaw||out.text||'');
-          aiMessages.push({role:'assistant',content:out.text||'',tool_calls:out.toolCalls});
-          var notes=[];
-          out.toolCalls.forEach(function(tc){
-            var fn=tc.function||{};
-            var result=aiRunTool(fn.name,fn.arguments,AI_USER_TURN_TEXT);
-            aiMessages.push({
-              role:'tool',
-              tool_call_id:tc.id||('call_'+rounds+'_'+notes.length),
-              content:JSON.stringify(result)
+    function executeRound(roundIndex,opts){
+      opts=opts||{};
+      var attempt=0;
+      var isContinuation=opts.mode==='continuation';
+      function runAttempt(){
+        if(turnCanceled)return Promise.reject(aiMkError('canceled',{canceled:true}));
+        return attemptRound(roundIndex,attempt,opts).then(function(out){
+          if(!out.toolCalls.length&&!String(out.text||'').trim()){
+            throw aiMkError('empty',{
+              apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+              requestId:out.requestId,durationMs:out.durationMs,
+              errorCode:'empty_reply',retryable:true,detail:'empty completion',
+              finishReason:out.finishReason
             });
-            if(result&&result.ok)notes.push(aiToolNote(fn.name,result));
+          }
+          aiLogEvent('info',{
+            requestId:out.requestId,apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+            durationMs:out.durationMs,errorType:'',attempt:attempt+1,
+            finishReason:out.finishReason,sawDone:out.sawDone,
+            stage:opts.stage||'',continuationCount:continuationCount,
+            maxTokens:out.maxTokens,actualModel:out.actualModel
           });
-          bubble=null;
-          pending='';
-          streamRaw='';
-          clearTyping();
-          if(notes.length)aiAddActionLine(notes.join(' · '));
-          return step();
+          return out;
+        }).catch(function(err){
+          var meta=aiNormalizeError(err);
+          var hasPartial=isContinuation?true:(streamRaw.trim().length>0);
+          aiLogEvent(meta.canceled?'warn':'error',{
+            requestId:(err&&err.requestId)||'',
+            apiStatus:meta.apiStatus,
+            upstreamStatus:meta.upstreamStatus,
+            durationMs:(err&&err.durationMs!=null)?err.durationMs:null,
+            errorType:meta.kind,
+            errorMessage:meta.errorMessage||meta.errorCode,
+            attempt:attempt+1,
+            stage:(err&&err.stage)||opts.stage||'',
+            finishReason:(err&&err.finishReason)||'',
+            continuationCount:continuationCount
+          });
+          if(opts.allowAutoRetry!==false&&meta.retryable&&!meta.canceled&&!hasPartial&&attempt<AI_MAX_AUTO_RETRIES&&!turnCanceled&&!aiPageIsUnloading){
+            var delay=AI_RETRY_BASE_DELAY_MS*Math.pow(2,attempt);
+            attempt++;
+            aiSetStatus(lang==='zh'?('请求失败，正在自动重试（'+attempt+'/'+AI_MAX_AUTO_RETRIES+'）…'):('Retrying automatically ('+attempt+'/'+AI_MAX_AUTO_RETRIES+')…'));
+            aiLogEvent('warn',{
+              requestId:(err&&err.requestId)||'',
+              apiStatus:meta.apiStatus,
+              upstreamStatus:meta.upstreamStatus,
+              durationMs:(err&&err.durationMs!=null)?err.durationMs:null,
+              errorType:'retry_scheduled',
+              errorMessage:meta.kind,
+              attempt:attempt,
+              stage:(err&&err.stage)||opts.stage||''
+            });
+            return new Promise(function(resolve,reject){
+              pendingDelayReject=function(){
+                pendingDelayTimer=null;
+                pendingDelayReject=null;
+                reject(aiMkError('canceled',{canceled:true}));
+              };
+              pendingDelayTimer=setTimeout(function(){
+                pendingDelayTimer=null;
+                pendingDelayReject=null;
+                resolve();
+              },delay);
+            }).then(runAttempt);
+          }
+          throw err;
+        });
+      }
+      return runAttempt();
+    }
+
+    function ensureAssistantBubble(text,streaming){
+      if(!bubble){
+        clearTyping();
+        bubble=aiAddBubble('assistant',text||'',{streaming:streaming!==false});
+        if(bubble&&bubble._item){
+          bubble._item.setAttribute('data-state','sending');
+          ctx.nodes.push(bubble._item);
         }
-        return out.text;
+        streamRaw=String(text||'');
+        pending='';
+        mdTrail=0;
+        lastMdPaint=0;
+      }
+      return bubble;
+    }
+
+    function step(){
+      return executeRound(rounds,{stage:rounds>0?'tool_followup':'chat'}).then(function(out){
+        flushNow();
+        lastFinishReason=out.finishReason||'';
+        if(out.actualModel)lastActualModel=out.actualModel;
+        if(out.maxTokens!=null)lastMaxTokens=out.maxTokens;
+        if(out.text&&!streamRaw)streamRaw=out.text;
+        if(out.finishReason==='content_filter'){
+          var cfTag=aiMkError('content_filter',{
+            apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+            requestId:out.requestId,durationMs:out.durationMs,
+            finishReason:'content_filter',errorCode:'content_filter',
+            detail:'model content filter',retryable:false
+          });
+          cfTag.mergedPartial=streamRaw||out.text||'';
+          throw cfTag;
+        }
+        if(out.toolCalls&&out.toolCalls.length){
+          if(out.finishReason==='length'){
+            var tlTag=aiMkError('truncated',{
+              apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+              requestId:out.requestId,durationMs:out.durationMs,
+              finishReason:'length',errorCode:'truncated_tool_call',
+              detail:'tool call truncated by output limit',retryable:false
+            });
+            tlTag.mergedPartial=streamRaw||out.text||'';
+            throw tlTag;
+          }
+          if(rounds<AI_MAX_TOOL_ROUNDS){
+            rounds++;
+            toolRoundsInTurn++;
+            if(bubble)aiFinalizeBubble(bubble,streamRaw||out.text||'');
+            aiMessages.push({role:'assistant',content:out.text||'',tool_calls:out.toolCalls});
+            var notes=[];
+            out.toolCalls.forEach(function(tc,tcIdx){
+              if(turnCanceled)return;
+              var fn=tc.function||{};
+              var callId=tc.id||('call_'+rounds+'_'+tcIdx);
+              var callKey=String(fn.name||'')+'|'+String(fn.arguments||'');
+              // Per-turn idempotency: identical tool call repeated after a
+              // retry/round must reuse the first result instead of mutating
+              // report/mindmap data twice.
+              if(Object.prototype.hasOwnProperty.call(toolCallCache,callKey)){
+                var cachedResult=toolCallCache[callKey];
+                turnHadToolExecution=true;
+                aiMessages.push({
+                  role:'tool',
+                  tool_call_id:callId,
+                  content:aiSerializeToolResult(cachedResult)
+                });
+                aiLogEvent('warn',{
+                  errorType:'tool_call_deduped',
+                  errorMessage:'identical tool call reused from turn cache',
+                  stage:'tool_followup',continuationCount:continuationCount
+                });
+                return;
+              }
+              var result=aiRunTool(fn.name,fn.arguments,AI_USER_TURN_TEXT);
+              turnHadToolExecution=true;
+              if(result&&result.ok)toolCallCache[callKey]=result;
+              // Tool results are clamped before entering history so a huge
+              // result can never trigger a 400 on the next round.
+              aiMessages.push({
+                role:'tool',
+                tool_call_id:callId,
+                content:aiSerializeToolResult(result)
+              });
+              if(result&&result.ok)notes.push(aiToolNote(fn.name,result));
+            });
+            if(turnCanceled)throw aiMkError('canceled',{canceled:true});
+            bubble=null;
+            pending='';
+            streamRaw='';
+            clearTyping();
+            if(notes.length){
+              var al=aiAddActionLine(notes.join(' · '));
+              if(al)ctx.nodes.push(al);
+            }
+            return step();
+          }
+          // Tool rounds exhausted but the model still returned tool_calls:
+          // never treat this as an empty success.
+          if(String(out.text||'').trim()){
+            aiLogEvent('warn',{
+              requestId:out.requestId,apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+              durationMs:out.durationMs,errorType:'tool_calls_ignored_at_limit',
+              errorMessage:'tool_calls ignored after limit; using text',stage:'tool_followup',
+              finishReason:out.finishReason,continuationCount:continuationCount
+            });
+            return out;
+          }
+          var tle=aiMkError('tool_limit',{
+            apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+            requestId:out.requestId,durationMs:out.durationMs,
+            finishReason:out.finishReason||'tool_calls',errorCode:'tool_round_limit',
+            detail:'tool call rounds exhausted',retryable:false
+          });
+          tle.mergedPartial=streamRaw||'';
+          throw tle;
+        }
+        return out;
       });
     }
 
-    step().then(function(full){
+    function resultWithText(out,text){
+      return {
+        text:String(text==null?'':text),
+        finishReason:out&&out.finishReason||'',
+        sawDone:!!(out&&out.sawDone),
+        requestId:out&&out.requestId||'',
+        durationMs:out&&out.durationMs!=null?out.durationMs:null,
+        apiStatus:out&&out.apiStatus!=null?out.apiStatus:null,
+        upstreamStatus:out&&out.upstreamStatus!=null?out.upstreamStatus:null,
+        actualModel:out&&out.actualModel||'',
+        maxTokens:out&&out.maxTokens!=null?out.maxTokens:null
+      };
+    }
+
+    function handleResult(out){
+      return new Promise(function(resolve,reject){
+        if(turnCanceled){ reject(aiMkError('canceled',{canceled:true})); return; }
+        var text=String(out&&out.text!=null?out.text:(streamRaw||''));
+        if(out&&out.actualModel)lastActualModel=out.actualModel;
+        if(out&&out.maxTokens!=null)lastMaxTokens=out.maxTokens;
+        lastFinishReason=(out&&out.finishReason)||lastFinishReason||'';
+        var fr=(out&&out.finishReason)||'';
+        if(fr==='content_filter'){
+          var cfe=aiMkError('content_filter',{
+            apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+            requestId:out.requestId,durationMs:out.durationMs,
+            finishReason:'content_filter',errorCode:'content_filter',
+            detail:'model content filter',retryable:false
+          });
+          cfe.mergedPartial=text;
+          reject(cfe); return;
+        }
+        if(fr==='length'){
+          var maxCont=aiGetMaxContinuations();
+          if(continuationCount<maxCont&&!turnCanceled&&!aiPageIsUnloading){
+            runContinuation(text,'length').then(resolve,reject);
+          }else{
+            var tre=aiMkError('truncated',{
+              apiStatus:out&&out.apiStatus,upstreamStatus:out&&out.upstreamStatus,
+              requestId:out&&out.requestId,durationMs:out&&out.durationMs,
+              finishReason:'length',errorCode:'continuation_limit',
+              detail:'automatic continuation limit reached',retryable:false
+            });
+            tre.mergedPartial=text;
+            reject(tre);
+          }
+          return;
+        }
+        if(!fr&&!(out&&out.sawDone)){
+          reject(aiMkError('interrupted',{
+            apiStatus:out&&out.apiStatus,upstreamStatus:out&&out.upstreamStatus,
+            requestId:out&&out.requestId,durationMs:out&&out.durationMs,
+            errorCode:'stream_incomplete',detail:'stream ended before completion',retryable:true
+          }));
+          return;
+        }
+        resolve(resultWithText(out,text));
+      });
+    }
+
+    function runContinuation(existingText,reason){
+      if(turnCanceled){
+        var ce=aiMkError('canceled',{canceled:true});
+        ce.mergedPartial=String(existingText||streamRaw||'');
+        return Promise.reject(ce);
+      }
+      var existing=String(existingText==null?streamRaw:existingText);
+      var maxCont=aiGetMaxContinuations();
+      if(continuationCount>=maxCont){
+        var ge=aiMkError(reason==='length'?'truncated':'busy',{
+          finishReason:lastFinishReason,
+          errorCode:reason==='length'?'continuation_limit':'recovery_limit',
+          detail:'automatic continuation budget exhausted',retryable:false
+        });
+        ge.mergedPartial=existing;
+        return Promise.reject(ge);
+      }
+      continuationCount++;
+      continuationReasons.push(reason);
+      streamRaw=existing;
+      pending='';
+      if(mdTrail){ clearTimeout(mdTrail); mdTrail=0; }
+      if(rafId){ try{ cancelAnimationFrame(rafId); }catch(e){} rafId=0; }
+      if(existing)ensureAssistantBubble(existing,true);
+      if(bubble)aiUpdateBubbleMarkdown(bubble,existing);
+      aiBusy=true;
+      aiSetGeneratingUI(true);
+      aiSetTurnState('recovering');
+      aiSetStatus(reason==='length'
+        ? (lang==='zh'?('内容较长，正在自动续写（'+continuationCount+'/'+maxCont+'）…'):('Reply is long — continuing automatically ('+continuationCount+'/'+maxCont+')…'))
+        : (lang==='zh'?('连接中断，正在自动恢复续写（'+continuationCount+'/'+maxCont+'）…'):('Connection interrupted — recovering automatically ('+continuationCount+'/'+maxCont+')…')));
+      aiLogEvent('warn',{
+        errorType:reason==='length'?'continuation_scheduled':'recovery_scheduled',
+        errorMessage:reason,stage:'continuation',
+        finishReason:lastFinishReason,continuationCount:continuationCount
+      });
+      var msgs=aiBuildContinuationMessages(aiMessages,existing,reason==='length'?'length':'recovery');
+      var attemptRaw='';
+      var contOpts={
+        mode:'continuation',messages:msgs,stage:'continuation',allowAutoRetry:false,
+        onDelta:function(d){ attemptRaw+=d; }
+      };
+      return attemptRound(rounds,0,contOpts).then(function(out){
+        if(out.actualModel)lastActualModel=out.actualModel;
+        if(out.maxTokens!=null)lastMaxTokens=out.maxTokens;
+        if(out.toolCalls&&out.toolCalls.length){
+          aiLogEvent('warn',{
+            requestId:out.requestId,apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+            durationMs:out.durationMs,errorType:'continuation_tool_calls_ignored',
+            errorMessage:'tool calls ignored during continuation',stage:'continuation',
+            finishReason:out.finishReason,continuationCount:continuationCount
+          });
+        }
+        var addition=String(out.text||attemptRaw||'');
+        var merged=aiMergeContinuation(existing,addition);
+        lastFinishReason=out.finishReason||'';
+        streamRaw=merged; pending='';
+        ensureAssistantBubble(merged,true);
+        if(bubble)aiUpdateBubbleMarkdown(bubble,merged);
+        mdTrail=0; rafId=0;
+        if(turnCanceled){
+          var ce2=aiMkError('canceled',{canceled:true,requestId:out.requestId,durationMs:out.durationMs});
+          ce2.mergedPartial=merged;
+          throw ce2;
+        }
+        aiLogEvent('info',{
+          requestId:out.requestId,apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+          durationMs:out.durationMs,errorType:'',finishReason:out.finishReason,sawDone:out.sawDone,
+          stage:'continuation',continuationCount:continuationCount,recovered:true,
+          maxTokens:out.maxTokens,actualModel:out.actualModel
+        });
+        if(out.finishReason==='content_filter'){
+          var cfe=aiMkError('content_filter',{
+            apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+            requestId:out.requestId,durationMs:out.durationMs,
+            finishReason:'content_filter',errorCode:'content_filter',
+            detail:'model content filter',retryable:false
+          });
+          cfe.mergedPartial=merged;
+          throw cfe;
+        }
+        if(merged===existing){
+          if(out.finishReason==='length'){
+            var npe=aiMkError('truncated',{
+              apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+              requestId:out.requestId,durationMs:out.durationMs,
+              finishReason:'length',errorCode:'continuation_no_progress',
+              detail:'continuation returned no new content',retryable:false
+            });
+            npe.mergedPartial=existing;
+            throw npe;
+          }
+          aiLogEvent('warn',{
+            requestId:out.requestId,apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+            durationMs:out.durationMs,errorType:'continuation_no_progress',
+            errorMessage:'continuation returned no new content',stage:'continuation',
+            finishReason:out.finishReason,continuationCount:continuationCount
+          });
+          return resultWithText(out,existing);        }
+        if(out.finishReason==='length'){
+          if(continuationCount<aiGetMaxContinuations()&&!turnCanceled&&!aiPageIsUnloading){
+            return runContinuation(merged,'length');
+          }
+          var nle=aiMkError('truncated',{
+            apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+            requestId:out.requestId,durationMs:out.durationMs,
+            finishReason:'length',errorCode:'continuation_limit',
+            detail:'automatic continuation limit reached',retryable:false
+          });
+          nle.mergedPartial=merged;
+          throw nle;
+        }
+        return resultWithText(out,merged);
+      },function(err){
+        var addition=String(attemptRaw||'');
+        var merged=existing;
+        if(addition)merged=aiMergeContinuation(existing,addition);
+        streamRaw=merged; pending='';
+        if(merged){
+          ensureAssistantBubble(merged,true);
+          if(bubble)aiUpdateBubbleMarkdown(bubble,merged);
+        }
+        err=err||{};
+        var meta=aiNormalizeError(err);
+        aiLogEvent(meta.canceled?'warn':'error',{
+          requestId:err.requestId||'',apiStatus:meta.apiStatus,upstreamStatus:meta.upstreamStatus,
+          durationMs:err.durationMs!=null?err.durationMs:null,errorType:meta.kind,
+          errorMessage:meta.errorMessage||meta.errorCode,stage:'continuation',
+          finishReason:lastFinishReason,continuationCount:continuationCount
+        });
+        if(meta.canceled){
+          try{ err.mergedPartial=merged; }catch(e){}
+          throw err;
+        }
+        var canRecover=!!String(merged||'').trim()&&meta.retryable&&
+          (meta.kind==='network'||meta.kind==='timeout'||meta.kind==='interrupted'||meta.kind==='busy')&&
+          continuationCount<aiGetMaxContinuations()&&!turnCanceled&&!aiPageIsUnloading;
+        if(canRecover){
+          aiLogEvent('warn',{
+            requestId:err.requestId||'',apiStatus:meta.apiStatus,upstreamStatus:meta.upstreamStatus,
+            durationMs:err.durationMs!=null?err.durationMs:null,errorType:'recovery_scheduled',
+            errorMessage:meta.kind,stage:'continuation',finishReason:lastFinishReason,
+            continuationCount:continuationCount+1
+          });
+          return runContinuation(merged,'recovery');
+        }
+        try{ err.mergedPartial=merged; }catch(e){}
+        throw err;
+      });
+    }
+
+    function handleRunError(err){
+      return new Promise(function(resolve,reject){
+        try{ flushNow(); }catch(e){}
+        var meta=aiNormalizeError(err);
+        if(meta.canceled){ reject(err); return; }
+        var hasPartial=String(streamRaw||'').trim().length>0;
+        var maxCont=aiGetMaxContinuations();
+        var canRecover=hasPartial&&meta.retryable&&
+          (meta.kind==='network'||meta.kind==='timeout'||meta.kind==='interrupted'||meta.kind==='busy')&&
+          continuationCount<maxCont&&!turnCanceled&&!aiPageIsUnloading;
+        if(canRecover){
+          aiLogEvent('warn',{
+            requestId:err&&err.requestId||'',apiStatus:meta.apiStatus,upstreamStatus:meta.upstreamStatus,
+            durationMs:err&&err.durationMs!=null?err.durationMs:null,errorType:'recovery_scheduled',
+            errorMessage:meta.kind,stage:err&&err.stage||'',finishReason:lastFinishReason,
+            continuationCount:continuationCount+1
+          });
+          runContinuation(streamRaw,'recovery').then(resolve,reject);
+          return;
+        }
+        reject(err);
+      });
+    }
+
+    function bindRetry(notice){
+      if(!notice)return;
+      var btn=notice.querySelector('.ai-retry-btn');
+      if(!btn)return;
+      btn.addEventListener('click',function(){
+        if(aiBusy)return;
+        retryTurn();
+      });
+    }
+
+    function manualContinue(existingText,contextMessages,noticeToRemove){
+      if(aiBusy)return;
+      var rpwd=_getWsPassword();
+      if(!rpwd){
+        aiOpenDock();
+        aiRefreshLockState();
+        aiSetStatus(aiErrorText('auth'));
+        return;
+      }
+      existingText=String(existingText||'');
+      if(!existingText.trim())return;
+      if(noticeToRemove){
+        if(noticeToRemove.parentNode)noticeToRemove.parentNode.removeChild(noticeToRemove);
+        if(ctx.nodes){
+          var ni=ctx.nodes.indexOf(noticeToRemove);
+          if(ni>=0)ctx.nodes.splice(ni,1);
+        }
+      }
+      aiMessages=Array.isArray(contextMessages)?contextMessages.slice():aiMessages.slice();
+      turnDone=false;
+      turnCanceled=false;
+      turnStartedAt=Date.now();
+      continuationCount=0;
+      continuationReasons=[];
+      lastFinishReason='';
+      streamRaw=existingText;
+      pending='';
       clearTyping();
-      flushNow();
+      ensureAssistantBubble(existingText,true);
+      if(bubble&&bubble._item){
+        bubble._item.classList.add('streaming');
+        bubble._item.setAttribute('data-state','sending');
+      }
+      aiBusy=true;
+      aiSetGeneratingUI(true);
+      aiActiveTurnCancel=cancelCurrentTurn;
+      aiSetTurnState('recovering');
+      aiSetStatus(lang==='zh'?'正在继续生成剩余内容…':'Continuing generation…');
+      aiLogEvent('info',{
+        stage:'manual_continue',continuationCount:0,finishReason:lastFinishReason,
+        recovered:false
+      });
+      var reason=(lastFinishReason==='length')?'length':'recovery';
+      runContinuation(existingText,reason).then(function(res){
+        finalizeSuccess(res.text,res);
+      },function(err){
+        finalizeFailure(err);
+      });
+    }
+
+    function retryTurnWithoutTools(){
+      if(aiBusy)return;
+      var rpwd=_getWsPassword();
+      if(!rpwd){
+        aiOpenDock();
+        aiRefreshLockState();
+        aiSetStatus(aiErrorText('auth'));
+        return;
+      }
+      ctx.nodes.forEach(function(n){
+        if(n&&n.parentNode)n.parentNode.removeChild(n);
+      });
+      ctx.nodes=[];
+      // Keep the user request + already executed tool calls/results, only
+      // remove the failed assistant final answer. Tools are NOT re-executed.
+      var lastUserIdx=-1;
+      for(var i=aiMessages.length-1;i>=0;i--){ if(aiMessages[i].role==='user'){ lastUserIdx=i; break; } }
+      if(aiMessages.length&&aiMessages.length-1>lastUserIdx){
+        var last=aiMessages[aiMessages.length-1];
+        if(last&&last.role==='assistant'&&!last.tool_calls)aiMessages.pop();
+      }
+      var regenPrompt=lang==='zh'
+        ? '[重新生成指令] 请基于以上已经完成的工具结果，重新生成完整、准确的最终回复。不要重复调用或再次执行任何工具，不要重复修改任何数据，不要重新开始用户请求；直接输出最终回答。'
+        : '[Regenerate] Using the tool results already completed above, generate a complete, accurate final reply. Do not call or execute any tools again, do not repeat any data mutations, and do not restart the user request; output only the final answer.';
+      var prep=aiPrepareRequestMessages(aiMessages,{
+        maxMessages:Math.max(1,AI_REQUEST_MAX_MESSAGES-1),
+        maxTotalChars:Math.max(2000,AI_REQUEST_MAX_TOTAL_CHARS-regenPrompt.length-16),
+        maxMessageChars:AI_REQUEST_MAX_MESSAGE_CHARS
+      });
+      var regenMsgs=prep.messages.slice();
+      regenMsgs.push({role:'user',content:regenPrompt});
+      turnDone=false;
+      turnCanceled=false;
+      turnStartedAt=Date.now();
+      continuationCount=0;
+      continuationReasons=[];
+      lastFinishReason='';
+      rounds=AI_MAX_TOOL_ROUNDS;
+      streamRaw='';
+      pending='';
+      bubble=null;
+      clearTyping();
+      typing=aiShowTyping();
+      if(typing&&typing._item)typing._item.setAttribute('data-state','sending');
+      aiBusy=true;
+      aiSetGeneratingUI(true);
+      aiActiveTurnCancel=cancelCurrentTurn;
+      aiSetTurnState('sending');
+      aiSetStatus(lang==='zh'?'正在重新生成回复…':'Regenerating reply…');
+      aiLogEvent('warn',{
+        errorType:'regenerate_without_tools_scheduled',
+        errorMessage:'tools already executed in this turn; regenerating answer without tools',
+        stage:'regenerate',continuationCount:0
+      });
+      attemptRound(rounds,0,{
+        mode:'continuation',messages:regenMsgs,stage:'regenerate',
+        allowAutoRetry:false,onDelta:onDelta
+      }).then(function(out){
+        flushNow();
+        lastFinishReason=out.finishReason||'';
+        if(out.actualModel)lastActualModel=out.actualModel;
+        if(out.maxTokens!=null)lastMaxTokens=out.maxTokens;
+        if(!String(out.text||streamRaw||'').trim()){
+          if(out.toolCalls&&out.toolCalls.length){
+            throw aiMkError('tool_limit',{
+              apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+              requestId:out.requestId,durationMs:out.durationMs,
+              finishReason:out.finishReason||'tool_calls',errorCode:'tool_round_limit',
+              detail:'model returned tool calls with tools disabled',retryable:false
+            });
+          }
+          throw aiMkError('empty',{
+            apiStatus:out.apiStatus,upstreamStatus:out.upstreamStatus,
+            requestId:out.requestId,durationMs:out.durationMs,
+            errorCode:'empty_reply',detail:'empty regenerated reply',retryable:true
+          });
+        }
+        streamRaw=String(out.text||streamRaw||'');
+        if(bubble)aiFinalizeBubble(bubble,streamRaw);
+        return handleResult(resultWithText(out,streamRaw));
+      }).then(function(res){
+        finalizeSuccess(res.text,res);
+      },function(err){
+        handleRunError(err).then(function(res){
+          finalizeSuccess(res.text,res);
+        },function(e){
+          finalizeFailure(e);
+        });
+      });
+    }
+
+    function retryTurn(){
+      if(aiBusy)return;
+      var rpwd=_getWsPassword();
+      if(!rpwd){
+        aiOpenDock();
+        aiRefreshLockState();
+        aiSetStatus(aiErrorText('auth'));
+        return;
+      }
+      if(toolRoundsInTurn>0&&turnHadToolExecution){
+        retryTurnWithoutTools();
+        return;
+      }
+      // Remove only the failed/canceled fragments from this turn, restore the
+      // exact history snapshot, and regenerate — the user message stays once.
+      ctx.nodes.forEach(function(n){
+        if(n&&n.parentNode)n.parentNode.removeChild(n);
+      });
+      ctx.nodes=[];
+      aiMessages=ctx.baseMessages.slice();
+      aiStartChatGeneration(ctx);
+    }
+
+    function finalizeSuccess(full,extra){
+      if(turnDone)return;
+      turnDone=true;
+      aiActiveRequest=null;
+      aiActiveTurnCancel=null;
+      clearTyping();
+      var finalText=String(full==null?'':full);
+      streamRaw=finalText;
+      pending='';
+      if(mdTrail){ clearTimeout(mdTrail); mdTrail=0; }
+      if(rafId){ cancelAnimationFrame(rafId); rafId=0; }
       if(!bubble){
-        bubble=aiAddBubble('assistant',full||(lang==='zh'?'（没有返回内容）':'(No content returned)'));
+        bubble=aiAddBubble('assistant',finalText);
+        if(bubble&&bubble._item){
+          bubble._item.setAttribute('data-state','success');
+          ctx.nodes.push(bubble._item);
+        }
       }else{
-        aiFinalizeBubble(bubble,streamRaw||full||'');
+        aiFinalizeBubble(bubble,finalText);
+        if(bubble&&bubble._item)bubble._item.setAttribute('data-state','success');
       }
-      if(full)aiMessages.push({role:'assistant',content:full});
-      if(full)aiSpeak(full);
+      if(extra&&extra.finishReason)lastFinishReason=extra.finishReason;
+      if(extra&&extra.actualModel)lastActualModel=extra.actualModel;
+      if(extra&&extra.maxTokens!=null)lastMaxTokens=extra.maxTokens;
+      if(finalText)aiMessages.push({role:'assistant',content:finalText});
+      if(continuationCount>0&&ctx&&ctx.nodes){
+        var hadRecovery=continuationReasons.indexOf('recovery')>=0;
+        var noteText=hadRecovery
+          ? (lang==='zh'
+            ? ('连接中断后已自动恢复续写（共 '+continuationCount+' 次），内容已合并到当前回复')
+            : ('Recovered automatically after an interruption ('+continuationCount+' continuation'+(continuationCount>1?'s':'')+'); merged into this reply'))
+          : (lang==='zh'
+            ? ('内容较长，已自动续写 '+continuationCount+' 次并合并到当前回复')
+            : ('Long reply continued automatically ('+continuationCount+'×); merged into this reply'));
+        var al=aiAddActionLine(noteText);
+        if(al){ al.classList.add('ai-action-recovered'); ctx.nodes.push(al); }
+      }
+      if(finalText){ try{ aiSpeak(finalText); }catch(e){} }
+      aiLogEvent('info',{
+        requestId:(extra&&extra.requestId)||'',
+        apiStatus:extra&&extra.apiStatus!=null?extra.apiStatus:null,
+        upstreamStatus:extra&&extra.upstreamStatus!=null?extra.upstreamStatus:null,
+        durationMs:Date.now()-turnStartedAt,
+        errorType:'',stage:'complete',
+        finishReason:lastFinishReason,
+        sawDone:extra?!!extra.sawDone:false,
+        continuationCount:continuationCount,
+        recovered:continuationCount>0,
+        maxTokens:lastMaxTokens,
+        actualModel:lastActualModel
+      });
       aiResetComposer();
-    }).catch(function(err){
+      // Persist the completed (possibly merged/recovered) reply immediately so a
+      // quick reload/navigation never loses it.
+      aiPersistChatNow();
+      aiSetTurnState('success');
+      aiSetStatus('');
+    }
+
+    function finalizeFailure(err){
+      if(turnDone)return;
+      turnDone=true;
+      aiActiveRequest=null;
+      aiActiveTurnCancel=null;
       clearTyping();
       flushNow();
-      var kind=(err&&err.name==='AbortError')?'AbortError':((err&&err.message)||'');
-      if(kind!=='auth'&&kind!=='rate'&&kind!=='config'&&kind!=='model'&&kind!=='AbortError'&&kind!=='http')kind='network';
-      var partial=bubble?(streamRaw||bubble._rawText||''):'';
-      if(kind==='AbortError'){
-        // Stopped/timed out: keep whatever was streamed, if anything.
-        if(partial){
-          aiFinalizeBubble(bubble,partial);
-          aiMessages.push({role:'assistant',content:partial});
-        }
-      }else{
-        if(partial){
-          aiFinalizeBubble(bubble,partial);
-          aiMessages.push({role:'assistant',content:partial});
-        }else{
-          if(bubble&&bubble._item&&bubble._item.parentNode)bubble._item.parentNode.removeChild(bubble._item);
-          aiAddBubble('error',aiErrorText(kind,err));
-        }
-        if(kind==='auth'||kind==='rate'||kind==='config'||kind==='model')aiSetStatus(aiErrorText(kind,err));
+      var meta=aiNormalizeError(err);
+      var partial=streamRaw||(bubble&&bubble._rawText)||(err&&err.mergedPartial)||'';
+      if(bubble&&!String(partial).trim()){
+        var bi=bubble._item;
+        if(bi&&bi.parentNode)bi.parentNode.removeChild(bi);
+        bubble=null;
+        partial='';
+        streamRaw='';
       }
+      if(meta.canceled){
+        if(partial){
+          streamRaw=partial;
+          if(!bubble){
+            bubble=aiAddBubble('assistant',partial);
+            if(bubble&&bubble._item)ctx.nodes.push(bubble._item);
+          }
+          aiFinalizeBubble(bubble,partial);
+          if(bubble&&bubble._item)bubble._item.setAttribute('data-state','canceled');
+          var lastC=aiMessages[aiMessages.length-1];
+          if(!(lastC&&lastC.role==='assistant'&&lastC.content===partial)){
+            aiMessages.push({role:'assistant',content:partial});
+          }
+        }
+        var cContext=partial?aiMessages.slice(0,-1):aiMessages.slice();
+        var cnoticeRef=null;
+        var cnotice=aiAddTurnNotice('canceled',aiErrorText('canceled'),ctx,{
+          partial:partial,
+          onContinue:partial?function(){ manualContinue(partial,cContext,cnoticeRef); }:null
+        });
+        cnoticeRef=cnotice;
+        bindRetry(cnotice);
+        aiResetComposer();
+        aiPersistChatNow();
+        aiSetTurnState('canceled');
+        aiSetStatus(aiErrorText('canceled'));
+        return;
+      }
+      if(partial){
+        streamRaw=partial;
+        if(!bubble){
+          bubble=aiAddBubble('assistant',partial);
+          if(bubble&&bubble._item)ctx.nodes.push(bubble._item);
+        }
+        aiFinalizeBubble(bubble,partial);
+        if(bubble&&bubble._item)bubble._item.setAttribute('data-state','failed');
+        var lastP=aiMessages[aiMessages.length-1];
+        if(!(lastP&&lastP.role==='assistant'&&lastP.content===partial)){
+          aiMessages.push({role:'assistant',content:partial});
+        }
+      }
+      var contextMsgs=partial?aiMessages.slice(0,-1):aiMessages.slice();
+      var msgText=aiErrorText(meta.kind,meta);
+      var noticeRef=null;
+      var notice=aiAddTurnNotice('error',msgText,ctx,{
+        partial:partial,
+        onContinue:partial?function(){ manualContinue(partial,contextMsgs,noticeRef); }:null
+      });
+      noticeRef=notice;
+      bindRetry(notice);
+      aiLogEvent('error',{
+        requestId:(err&&err.requestId)||'',
+        apiStatus:meta.apiStatus,
+        upstreamStatus:meta.upstreamStatus,
+        durationMs:(err&&err.durationMs!=null)?err.durationMs:null,
+        errorType:meta.kind,
+        errorMessage:meta.errorMessage||meta.errorCode,
+        stage:(err&&err.stage)||'',
+        finishReason:lastFinishReason,
+        continuationCount:continuationCount
+      });
       aiResetComposer();
+      // Always flush immediately: this persists the user message and any
+      // partial assistant content even before the debounce timer fires.
+      aiPersistChatNow();
+      aiSetTurnState('failed');
+      aiSetStatus(msgText);
+    }
+
+    function cancelCurrentTurn(){
+      if(turnDone)return;
+      turnCanceled=true;
+      if(pendingDelayTimer){ clearTimeout(pendingDelayTimer); pendingDelayTimer=null; }
+      if(pendingDelayReject){ var rj=pendingDelayReject; pendingDelayReject=null; rj(); }
+      if(aiActiveRequest&&aiActiveRequest.flags){
+        aiActiveRequest.flags.canceled=true;
+        try{ aiActiveRequest.controller.abort(); }catch(e){}
+      }
+    }
+    aiActiveTurnCancel=cancelCurrentTurn;
+
+    step().then(handleResult).then(function(res){
+      finalizeSuccess(res.text,res);
+    },function(err){
+      handleRunError(err).then(function(res){
+        finalizeSuccess(res.text,res);
+      },function(e){
+        finalizeFailure(e);
+      });
     });
   }
 
@@ -5502,6 +6934,7 @@
     });
     aiWinSyncControlUI();
     aiSyncQuoteToggleText();
+    aiUpdateRetryLabels();
     if(aiChatLog){
       aiChatLog.querySelectorAll('.ai-msg-item-assistant').forEach(function(item){
         if(item.classList.contains('streaming'))return;
@@ -5780,6 +7213,35 @@
   if(aiChatSendBtn){
     aiChatSendBtn.addEventListener('click',aiSend);
   }
+  if(aiStopBtn){
+    aiStopBtn.addEventListener('click',aiCancelActiveTurn);
+  }
+  window.addEventListener('pagehide',function(){
+    aiPageIsUnloading=true;
+    if(aiActiveTurnCancel){
+      aiLogEvent('warn',{errorType:'page_hide_cancel',errorMessage:'page hidden during active reply'});
+      aiCancelActiveTurn();
+    }
+    // Flush the latest transcript immediately (keepalive) so already generated
+    // partial content survives navigation/reload even if the debounce timer was pending.
+    try{ aiPersistChatNow(); }catch(e){}
+  });
+  window.addEventListener('pageshow',function(){
+    aiPageIsUnloading=false;
+  });
+  document.addEventListener('visibilitychange',function(){
+    // Tab switching / minimizing must NOT interrupt an active stream, but if
+    // timers were throttled while hidden and the reply stalled, fail it over
+    // to the normal timeout/retry path once the page is visible again.
+    if(document.visibilityState==='visible'&&aiActiveRequest&&aiActiveRequest.flags&&!aiActiveRequest.flags.canceled&&!aiActiveRequest.flags.timedOut){
+      var idle=Date.now()-(aiActiveRequest.flags.lastActivity||aiActiveRequest.startedAt||Date.now());
+      if(idle>aiGetTimeoutMs()){
+        aiLogEvent('warn',{requestId:aiActiveRequest.requestId,errorType:'background_stall',errorMessage:'idle timeout after resume'});
+        aiActiveRequest.flags.timedOut=true;
+        try{ aiActiveRequest.controller.abort(); }catch(e){}
+      }
+    }
+  });
   if(aiChatInput){
     aiChatInput.addEventListener('input',function(){
       aiChatInput.style.height='auto';
