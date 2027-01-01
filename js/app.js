@@ -4876,6 +4876,16 @@
     });
     window.addEventListener('orientationchange',function(){ setTimeout(aiWinOnViewportResize,260); });
 
+    // Keep the title bar on one horizontal line when the window itself is narrow
+    if(window.ResizeObserver&&aiDock){
+      var aiHeadRO=new ResizeObserver(function(){
+        var w=aiDock.clientWidth||0;
+        aiDock.classList.toggle('ai-head-narrow',w>0&&w<350);
+        aiDock.classList.toggle('ai-head-mini',w>0&&w<310);
+      });
+      aiHeadRO.observe(aiDock);
+    }
+
     // Reopen last session state when the workspace is already unlocked
     if(aiWinState.open&&!aiWinState.minimized&&isWsUnlocked()){
       aiOpenDock();
