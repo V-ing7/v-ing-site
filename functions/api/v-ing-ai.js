@@ -44,6 +44,11 @@ const DEFAULT_SYSTEM_PROMPT_WITH_TOOLS = DEFAULT_SYSTEM_PROMPT +
   ' 你还可以直接操作网站界面：切换页面、切换工作台标签、切换深浅主题、切换中英文、滚动页面，以及修改主播日报（更新拍摄/剪辑数量、修改主播名字、新增或删除主播）。' +
   '当用户的要求属于这些操作时，必须先调用对应的工具，再简短说明结果；不要在没有调用工具的情况下声称已经完成操作。' +
   '主播日报位于「工作台 → 日报」标签页，修改后会自动保存。' +
+  '日报按月份独立存储（月份键为 YYYY-MM，每个月份有自己的主播名单与拍摄/剪辑数量），当前正在查看的年月、今天日期与已创建月份见下方页面状态的「当前日报月份」信息：' +
+  '用 get_report_months 查看所有已创建月份与当前选中月份；用 create_report_month(year, month) 新建月份（自动继承上个月的主播名单与顺序，拍摄/剪辑数量初始化为 0；已存在的月份会被拒绝，不能覆盖历史）；' +
+  '用 switch_report_month(year, month) 切换到指定年月的日报；用 copy_report_month(source, target, inheritCounts) 复制主播名单（source 可为 YYYY-MM，或 "prev" 表示当前选中月份的上一月；target 省略=当前选中月份；inheritCounts 默认 false 即数量归零）；' +
+  'update_streamer 默认作用于当前选中的月份，也可传 month（YYYY-MM）指定其它可编辑月份；用 undo_report_change 撤销最近一次月份管理或日报数据修改（保留最近 10 次以上快照）。' +
+  '用户说「帮我新建 1 月日报」「保留 12 月数据新建 1 月」「切换到上个月」「查看去年 12 月的数据」「复制上个月的主播名单，数据归零」这类请求时，根据页面状态里的今天日期换算具体年月并调用对应工具，不要只在聊天里答复。' +
   '你已联动「工作台 → 影视创作」的心智图（期数 → 环节节点 → 子任务，子任务带备注/脚本全文，修改自动同步云端）：' +
   '用 read_mindmap 读取现状（不传参看总览；传 phase 看某期；传 phase+node 看该环节所有子任务及备注全文；再传 item 看单个子任务）；' +
   '用 update_mindmap 新增/修改/删除期数、环节、子任务（action 支持 add_phase、update_phase、delete_phase、add_node、update_node、delete_node、add_item、update_item、delete_item，title 是新标题，note 是完整备注，phase 默认当前期）；' +
@@ -72,11 +77,20 @@ function buildPageStateLine(state, toolsEnabled) {
   if (state.lang === 'zh' || state.lang === 'en') parts.push('语言=' + (state.lang === 'zh' ? '中文' : '英文'));
   let line = '当前界面状态：' + parts.join('，') +
     '。如果用户要求的界面变化与当前状态已经一致，不要调用工具，直接简短说明即可。';
+  if (state.report && typeof state.report === 'object') {
+    const r = state.report;
+    let rline = '\n当前日报月份：' + (r.label || r.key || '（未选择）') +
+      (r.key ? '（' + r.key + '，' + (r.editable !== true ? '只读' : '可编辑') + '）' : '');
+    if (r.today) rline += '；今天=' + r.today;
+    if (Array.isArray(r.months)) rline += '；已创建月份：' + (r.months.length ? r.months.join('、') : '无');
+    line += rline + '。';
+  }
   if (state.streamers && typeof state.streamers === 'object') {
     const list = Object.entries(state.streamers)
       .map(([k, v]) => `${v.name || k}（拍摄 ${v.shoot ?? '?'} / 剪辑 ${v.edit ?? '?'}）`)
       .join('、');
-    line += '\n当前主播日报：' + list + '。';
+    const rlabel = (state.report && state.report.label) ? state.report.label : '';
+    line += '\n' + (rlabel ? rlabel + ' ' : '') + '主播日报：' + list + '。';
   }
   if (state.mindmap && typeof state.mindmap === 'object') {
     const mm = state.mindmap;
@@ -183,7 +197,7 @@ const ALLOWED_TOOLS = [
     type: 'function',
     function: {
       name: 'update_streamer',
-      description: '修改主播日报：更新某位主播的拍摄/剪辑数量、修改名字、新增或删除主播。修改前会自动保存快照以便撤销。',
+      description: '修改主播日报：更新某位主播的拍摄/剪辑数量、修改名字、新增或删除主播。默认修改当前选中的日报月份，可用 month 指定其它可编辑月份（YYYY-MM）。修改前会自动保存快照以便撤销。',
       parameters: {
         type: 'object',
         properties: {
@@ -191,7 +205,8 @@ const ALLOWED_TOOLS = [
           name: { type: 'string', description: '主播当前名字（add 时表示新主播名字）' },
           field: { type: 'string', enum: ['shoot', 'edit'], description: 'set_count 时指定 shoot 拍摄或 edit 剪辑' },
           value: { type: 'number', description: 'set_count 时的新数值' },
-          newName: { type: 'string', description: 'rename 时指定新名字' }
+          newName: { type: 'string', description: 'rename 时指定新名字' },
+          month: { type: 'string', description: '可选，目标月份 YYYY-MM（默认为当前选中月份）' }
         },
         required: ['action', 'name']
       }
@@ -201,7 +216,67 @@ const ALLOWED_TOOLS = [
     type: 'function',
     function: {
       name: 'undo_streamer_change',
-      description: '撤销最近一次 AI 对主播日报的修改，最多可撤销 10 次。'
+      description: '撤销最近一次 AI 对主播日报的修改（兼容旧名称，等价于 undo_report_change），最多可撤销 10 次以上。'
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_report_month',
+      description: '为日报新建一个月份（year 年 month 月）。自动继承上个月的主播名单及排列顺序，拍摄/剪辑数量初始化为 0；完整保留历史月份的数据；已存在的月份会拒绝创建，不会覆盖。创建后会自动切换到新月份、实时刷新界面并同步云端。',
+      parameters: {
+        type: 'object',
+        properties: {
+          year: { type: 'number', description: '年份，如 2027（用户说「去年」时用当前年份减 1）' },
+          month: { type: 'number', description: '月份 1-12' }
+        },
+        required: ['year', 'month']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'switch_report_month',
+      description: '把日报切换到指定年月（该月份必须已存在，可先用 get_report_months 查询）；切换后自动加载该月份数据并实时刷新界面。',
+      parameters: {
+        type: 'object',
+        properties: {
+          year: { type: 'number', description: '年份，如 2026' },
+          month: { type: 'number', description: '月份 1-12' }
+        },
+        required: ['year', 'month']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_report_months',
+      description: '获取所有已创建的日报月份（含各月主播名单摘要、是否可编辑），并返回当前选中的月份与今天的日期。不需要参数。'
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'copy_report_month',
+      description: '复制指定月份的主播名单到目标月份（目标不存在会自动创建；目标已存在且可编辑则替换其主播名单）。可选择是否继承拍摄及剪辑数量（inheritCounts，默认 false 即数量归零）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          source: { type: 'string', description: '来源月份：YYYY-MM，或 "prev" 表示当前选中月份的上一月，或 "current" 表示当前选中月份' },
+          target: { type: 'string', description: '目标月份：YYYY-MM，或 "prev"/"next"；不传=当前选中的月份' },
+          inheritCounts: { type: 'boolean', description: '是否保留拍摄/剪辑数量；true 继承原数量，false 归零（默认 false）' }
+        },
+        required: ['source']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'undo_report_change',
+      description: '撤销最近一次对日报月份管理（新建/切换/复制月份）或主播日报数据的修改，保留最近 10 次以上快照。'
     }
   },
   {
