@@ -32,7 +32,7 @@
 
   <meta name="format-detection" content="telephone=no" />
 
-  <link rel="stylesheet" href="css/style.css?v=20270101a">
+  <link rel="stylesheet" href="css/style.css?v=20270101b">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
 
@@ -4695,11 +4695,18 @@ input:focus, textarea:focus { outline: none; }
                 placeholder="接口地址（可选，如 https://www.678api.ai/v1）"
                 data-cn-placeholder="接口地址（可选，如 https://www.678api.ai/v1）"
                 data-en-placeholder="Base URL (optional, e.g. https://www.678api.ai/v1)">
+              <select id="vmiModelSelect" class="vmi-settings-input vmi-settings-select" aria-label="模型"
+                data-cn-aria-label="模型" data-en-aria-label="Model">
+                <option value="">默认模型</option>
+              </select>
+            </div>
+
+            <div class="vmi-settings-row" id="vmiModelCustomRow" style="display:none">
               <input type="text" id="vmiModelInput" class="vmi-settings-input"
                 autocomplete="off" spellcheck="false"
-                placeholder="模型名称（可选，如 gpt-6-luna）"
-                data-cn-placeholder="模型名称（可选，如 gpt-6-luna）"
-                data-en-placeholder="Model name (optional, e.g. gpt-6-luna)">
+                placeholder="自定义模型名称（如 gpt-6.1-sol）"
+                data-cn-placeholder="自定义模型名称（如 gpt-6.1-sol）"
+                data-en-placeholder="Custom model name (e.g. gpt-6.1-sol)">
             </div>
 
             <p class="vmi-settings-hint" data-cn="保存后立即生效，无需重新部署。用官方接口时接口地址和模型留空即可；用中转站（如 678API）时填中转接口地址（通常以 /v1 结尾）和该站可用的模型名称。清除会同时清除自定义 Key、接口地址和模型。" data-en="Changes apply immediately, no redeploy needed. Leave Base URL / Model empty for official APIs; for relays (e.g. 678API) fill the relay URL (usually ending with /v1) and an available model name. Removing clears the custom key, base URL and model.">保存后立即生效，无需重新部署。用官方接口时接口地址和模型留空即可；用中转站（如 678API）时填中转接口地址（通常以 /v1 结尾）和该站可用的模型名称。清除会同时清除自定义 Key、接口地址和模型。</p>
@@ -5355,7 +5362,7 @@ input:focus, textarea:focus { outline: none; }
 
   <script src="https://cdn.jsdelivr.net/npm/qr-code-styling@1.6.0-rc.1/lib/qr-code-styling.js" async></script>
 
-  <script src="js/app.js?v=20270101a" defer></script>
+  <script src="js/app.js?v=20270101b" defer></script>
 
 <script>
 (function () {

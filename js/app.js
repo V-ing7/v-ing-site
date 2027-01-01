@@ -2045,6 +2045,9 @@
   var vmiKeyInput=document.getElementById('vmiKeyInput');
   var vmiBaseUrlInput=document.getElementById('vmiBaseUrlInput');
   var vmiModelInput=document.getElementById('vmiModelInput');
+  var vmiModelSelect=document.getElementById('vmiModelSelect');
+  var vmiModelCustomRow=document.getElementById('vmiModelCustomRow');
+  var vmiModelOptions=[]; // 最近一次从服务端拿到的可选模型列表
   var vmiKeySave=document.getElementById('vmiKeySave');
   var vmiKeyClear=document.getElementById('vmiKeyClear');
   var vmiVoiceStatus=document.getElementById('vmiVoiceStatus');
@@ -2087,7 +2090,10 @@
     aiProvider=(p==='openai')?'openai':'deepseek';
     try{ localStorage.setItem(AI_PROVIDER_KEY,aiProvider); }catch(e){}
     aiApplyProviderUI();
-    if(!skipReload)vmiLoadKeyStatus();
+    if(!skipReload){
+      try{ vmiModelOptions=[]; }catch(e){}
+      vmiLoadKeyStatus();
+    }
   }
 
   aiProviderBtns.forEach(function(btn){
@@ -2321,12 +2327,12 @@
   /* ---------- Vmi settings (API key) ---------- */
   // The key is written straight to D1 through /api/v-ing-ai-config. The
   // response only contains a mask, so the plaintext never comes back here.
-  function vmiConfigRequest(method,body){
+  function vmiConfigRequest(method,body,extraQuery){
     var pwd=_getWsPassword();
     if(!pwd)return Promise.reject(new Error('auth'));
     var opts={method:method,headers:{'X-Password':pwd}};
     if(body){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}
-    return fetch(WORKER_API+'/api/v-ing-ai-config?provider='+encodeURIComponent(aiProvider),opts).then(function(res){
+    return fetch(WORKER_API+'/api/v-ing-ai-config?provider='+encodeURIComponent(aiProvider)+(extraQuery||''),opts).then(function(res){
       if(!res.ok)throw new Error(res.status===403?'auth':'http');
       return res.json();
     });
@@ -2364,11 +2370,43 @@
     vmiSetStatus((prefix?prefix+' ':'')+(zh?'当前（'+label+'）：使用':'Current ('+label+'): using')+' '+mid+'（'+d.masked+'）'+extra+when,'ok');
   }
 
+  function vmiBuildModelSelect(current){
+    if(!vmiModelSelect)return;
+    var zh=lang==='zh';
+    var list=vmiModelOptions.slice();
+    if(current && list.indexOf(current)===-1)list.unshift(current);
+    while(vmiModelSelect.firstChild)vmiModelSelect.removeChild(vmiModelSelect.firstChild);
+    var defOpt=document.createElement('option');
+    defOpt.value='';
+    defOpt.textContent=zh?'默认模型':'Default model';
+    vmiModelSelect.appendChild(defOpt);
+    list.forEach(function(m){
+      var o=document.createElement('option');
+      o.value=m;
+      o.textContent=m;
+      vmiModelSelect.appendChild(o);
+    });
+    var customOpt=document.createElement('option');
+    customOpt.value='__custom__';
+    customOpt.textContent=zh?'自定义模型…':'Custom model…';
+    vmiModelSelect.appendChild(customOpt);
+    if(current&&current!==''){
+      vmiModelSelect.value=current;
+      if(vmiModelCustomRow)vmiModelCustomRow.style.display='none';
+    }else{
+      vmiModelSelect.value='';
+      if(vmiModelCustomRow)vmiModelCustomRow.style.display='none';
+    }
+  }
+
   function vmiFillConfigInputs(d){
     if(!d)return;
     try{
       if(vmiBaseUrlInput&&document.activeElement!==vmiBaseUrlInput)vmiBaseUrlInput.value=d.baseUrl||'';
-      if(vmiModelInput&&document.activeElement!==vmiModelInput)vmiModelInput.value=d.customModel||'';
+      if(Array.isArray(d.models))vmiModelOptions=d.models.slice();
+      var cur=d.customModel||'';
+      vmiBuildModelSelect(cur);
+      if(vmiModelInput&&document.activeElement!==vmiModelInput)vmiModelInput.value=cur;
     }catch(e){}
   }
 
@@ -2378,6 +2416,14 @@
     vmiConfigRequest('GET','').then(function(d){
       vmiFillConfigInputs(d);
       vmiRenderKeyStatus(d);
+      // 可选模型列表单独异步拉取（中转站要请求其 /models，可能略慢）
+      vmiConfigRequest('GET','','&models=1').then(function(d2){
+        if(d2&&Array.isArray(d2.models)){vmiModelOptions=d2.models.slice();}
+        var ae=document.activeElement;
+        if(ae!==vmiBaseUrlInput&&ae!==vmiModelInput&&ae!==vmiModelSelect){
+          vmiBuildModelSelect((d2&&d2.customModel)||d.customModel||'');
+        }
+      }).catch(function(){});
     }).catch(function(err){
       var auth=err&&err.message==='auth';
       vmiSetStatus(auth
@@ -2386,17 +2432,45 @@
     });
   }
 
+  function vmiSelectedModel(){
+    var model='';
+    if(vmiModelSelect){
+      if(vmiModelSelect.value==='__custom__')model=(vmiModelInput?(vmiModelInput.value||''):'').trim();
+      else model=vmiModelSelect.value;
+    }else{
+      model=(vmiModelInput?(vmiModelInput.value||''):'').trim();
+    }
+    return model;
+  }
+
+  if(vmiModelSelect){
+    vmiModelSelect.addEventListener('change',function(){
+      var v=vmiModelSelect.value;
+      if(v==='__custom__'){
+        if(vmiModelCustomRow)vmiModelCustomRow.style.display='';
+        if(vmiModelInput)vmiModelInput.focus();
+      }else{
+        if(vmiModelCustomRow)vmiModelCustomRow.style.display='none';
+        if(vmiModelInput)vmiModelInput.value=v;
+      }
+    });
+  }
+
   function vmiSaveKey(){
     if(!vmiKeyInput)return;
     var key=(vmiKeyInput.value||'').trim();
     var base=(vmiBaseUrlInput?(vmiBaseUrlInput.value||''):'').trim();
-    var model=(vmiModelInput?(vmiModelInput.value||''):'').trim();
+    var model=vmiSelectedModel();
     if(key && key.length<8){
       vmiSetStatus(lang==='zh'?'请输入完整的 API Key。':'Enter a complete API key.','error');
       return;
     }
     if(base && !/^https:\/\/[^\s]+$/i.test(base)){
       vmiSetStatus(lang==='zh'?'接口地址需以 https:// 开头的完整网址（如 https://www.678api.ai/v1）。':'Base URL must be a full https:// URL (e.g. https://www.678api.ai/v1).','error');
+      return;
+    }
+    if(model && !/^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,63}$/.test(model)){
+      vmiSetStatus(lang==='zh'?'模型名称格式不对（仅支持字母、数字和 . _ : / -）。':'Invalid model name (letters, digits and . _ : / - only).','error');
       return;
     }
     vmiSetStatus(lang==='zh'?'正在保存…':'Saving…','');
@@ -2406,6 +2480,13 @@
       if(vmiKeyInput)vmiKeyInput.value='';
       vmiFillConfigInputs(d);
       vmiRenderKeyStatus(d,lang==='zh'?'已保存。':'Saved.');
+      // 接口地址/Key 可能变了，刷新可选模型列表
+      vmiConfigRequest('GET','','&models=1').then(function(d2){
+        if(d2&&Array.isArray(d2.models)){
+          vmiModelOptions=d2.models.slice();
+          vmiFillConfigInputs(d2);
+        }
+      }).catch(function(){});
     }).catch(function(err){
       var auth=err&&err.message==='auth';
       vmiSetStatus(auth

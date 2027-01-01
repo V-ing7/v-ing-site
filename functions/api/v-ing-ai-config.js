@@ -11,6 +11,7 @@
  */
 
 import {
+  buildModelsUrl,
   deleteSetting,
   getSetting,
   isValidBaseUrl,
@@ -122,6 +123,44 @@ export async function onRequestOptions(context) {
   return new Response(null, { status: 204, headers: corsHeaders(context.request) });
 }
 
+// 查询可选的聊天模型列表：官方接口用内置白名单；自定义中转站则请求其 /models 并过滤掉生图/视频/音频类模型。
+const NON_CHAT_MODEL_RE = /(^|[-_.])(image|img|video|audio|tts|whisper|embedding|embed|moderation|rerank|banana|seedance|seedream|imagine)($|[-_.])/i;
+
+async function listProviderModels(env, provider) {
+  const key = normalizeProvider(provider);
+  const cfg = providerConfig(key);
+  const opts = await resolveProviderOptions(env, key);
+  if (!opts.baseUrl) return cfg.models.slice();
+  const resolved = await resolveProviderKey(env, key);
+  if (!resolved.key) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(buildModelsUrl(opts.baseUrl, cfg.url), {
+      headers: { 'Authorization': 'Bearer ' + resolved.key },
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const json = await res.json();
+    const rows = Array.isArray(json && json.data) ? json.data
+      : (Array.isArray(json && json.models) ? json.models : []);
+    const ids = rows.map(m => (typeof m === 'string' ? m : (m && (m.id || m.name)))).filter(Boolean);
+    const clean = [];
+    for (const raw of ids) {
+      const id = String(raw).trim();
+      if (id.length > 80 || !/^[A-Za-z0-9][A-Za-z0-9._:\/-]*$/.test(id)) continue;
+      if (NON_CHAT_MODEL_RE.test(id)) continue;
+      if (clean.indexOf(id) === -1) clean.push(id);
+    }
+    return clean.sort().slice(0, 100);
+  } catch (e) {
+    clearTimeout(timer);
+    console.error('[v-ing-ai-config] models fetch failed:', e && e.message);
+    return [];
+  }
+}
+
 export async function onRequestGet(context) {
   const { request, env } = context;
   const hdrs = corsHeaders(request);
@@ -131,8 +170,13 @@ export async function onRequestGet(context) {
   }
   if (!checkPassword(request, env)) return jsonResp({ error: 'Unauthorized' }, 403, hdrs);
   try {
-    const provider = normalizeProvider(new URL(request.url).searchParams.get('provider'));
-    return jsonResp(await buildStatus(env, provider), 200, hdrs);
+    const sp = new URL(request.url).searchParams;
+    const provider = normalizeProvider(sp.get('provider'));
+    const status = await buildStatus(env, provider);
+    if (sp.get('models') === '1') {
+      status.models = await listProviderModels(env, provider);
+    }
+    return jsonResp(status, 200, hdrs);
   } catch (e) {
     console.error('[v-ing-ai-config] read failed:', e && e.message);
     return jsonResp({ error: 'Read failed' }, 500, hdrs);
