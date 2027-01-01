@@ -7429,6 +7429,42 @@ body.vmi-snap-left .ai-fab{right:18px}
   .ai-msg-item{max-width:92%}
 }
 
+/* Header controls: keep every action on a single horizontal line */
+.ai-dock-head{gap:8px;flex-wrap:nowrap;min-width:0}
+.ai-dock-title{flex:0 0 auto;white-space:nowrap}
+.ai-dock-provider{flex:0 0 auto;white-space:nowrap}
+.ai-dock-actions{flex:0 0 auto;flex-wrap:nowrap;gap:3px}
+.ai-dock-btn{
+  flex:0 0 auto;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  height:28px;
+  padding:0 9px;
+  white-space:nowrap;
+  word-break:keep-all;
+  line-height:1;
+  font-size:.72rem;
+}
+.ai-dock-actions .ai-dock-close{flex:0 0 28px;width:28px;height:28px}
+.ai-win-btn{flex:0 0 28px}
+@media(max-width:600px){
+  .ai-dock-head{gap:6px;padding:12px 10px}
+  .ai-dock-provider{padding:2px}
+  .ai-provider-btn{padding:4px 6px;font-size:.64rem}
+  .ai-dock-btn{padding:0 8px;font-size:.68rem}
+}
+/* Compact header when the window itself is narrow (any viewport size) */
+.ai-dock.ai-head-narrow .ai-dock-head{gap:5px;padding:12px 8px}
+.ai-dock.ai-head-narrow .ai-dock-title{font-size:.88rem;gap:6px}
+.ai-dock.ai-head-narrow .ai-dock-provider{padding:2px}
+.ai-dock.ai-head-narrow .ai-provider-btn{padding:4px 5px;font-size:.6rem}
+.ai-dock.ai-head-narrow .ai-dock-actions{gap:2px}
+.ai-dock.ai-head-narrow .ai-dock-btn{height:26px;padding:0 6px;font-size:.66rem}
+.ai-dock.ai-head-narrow .ai-win-btn,
+.ai-dock.ai-head-narrow .ai-dock-actions .ai-dock-close{flex:0 0 26px;width:26px;height:26px}
+.ai-dock.ai-head-mini .ai-dock-title span:last-child{display:none}
+
 /* ---------- Vmi settings panel ---------- */
 .vmi-settings{
   margin-top:18px;
