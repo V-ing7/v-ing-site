@@ -7751,9 +7751,55 @@ body.vmi-snap-left .ai-fab{right:18px}
 [data-theme="light"] .ai-vision-btn.cancel{background:rgba(255,255,255,.55);border-color:rgba(0,0,0,.12);color:rgba(60,60,67,.72)}
 [data-theme="light"] .ai-vision-btn.cancel:hover:not(:disabled){background:rgba(0,0,0,.06);color:#1c1c1e}
 
-/* Composer: keep three columns aligned when narrow */
+/* ---------- Vmi request states: stop / retry / canceled ---------- */
+.ai-stop-btn{
+  flex:0 0 36px;
+  width:36px;
+  height:40px;
+  color:#FF9F98;
+  background:rgba(255,69,58,.12);
+  border-color:rgba(255,69,58,.35);
+}
+.ai-stop-btn:hover{color:#FFD1CD;background:rgba(255,69,58,.20);border-color:rgba(255,69,58,.55)}
+.ai-stop-btn[hidden]{display:none!important}
+.ai-msg-notice{
+  border-bottom-left-radius:6px;
+  background:rgba(255,255,255,.05);
+  border:1px solid rgba(255,255,255,.14);
+  color:var(--text-secondary);
+}
+.ai-turn-actions{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-top:6px;
+}
+.ai-retry-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:4px 11px;
+  border-radius:999px;
+  font-size:.72rem;
+  line-height:1.4;
+  color:#E6BE8A;
+  background:rgba(230,190,138,.10);
+  border:1px solid rgba(230,190,138,.32);
+  transition:background .18s ease,border-color .18s ease,transform .1s ease,color .18s ease;
+}
+.ai-retry-btn:hover{background:rgba(230,190,138,.20);border-color:rgba(230,190,138,.5);color:#F9F0E2}
+.ai-retry-btn:active{transform:scale(.96)}
+.ai-retry-btn svg{display:block}
+[data-theme="light"] .ai-stop-btn{color:#D93025;background:rgba(217,48,37,.08);border-color:rgba(217,48,37,.26)}
+[data-theme="light"] .ai-stop-btn:hover{background:rgba(217,48,37,.14);border-color:rgba(217,48,37,.4)}
+[data-theme="light"] .ai-msg-notice{background:rgba(0,0,0,.045);border-color:rgba(0,0,0,.09);color:var(--text-secondary)}
+[data-theme="light"] .ai-retry-btn{color:#8A6A3A;background:rgba(166,124,66,.10);border-color:rgba(166,124,66,.3)}
+[data-theme="light"] .ai-retry-btn:hover{background:rgba(166,124,66,.18);border-color:rgba(166,124,66,.45);color:#6F5228}
+
+/* Composer: keep columns aligned when narrow */
 .ai-dock.ai-head-narrow .ai-chat-composer{gap:7px;padding:9px 10px}
 .ai-dock.ai-head-narrow .ai-chat-send{flex:0 0 36px;width:36px;height:36px}
+.ai-dock.ai-head-narrow .ai-stop-btn{flex:0 0 34px;width:34px;height:38px}
 
 /* ---------- Vmi settings panel ---------- */
 .vmi-settings{

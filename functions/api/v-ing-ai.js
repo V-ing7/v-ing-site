@@ -344,6 +344,64 @@ const MAX_TOTAL_CHARS = 24000;
 const MAX_TOOL_CALLS = 6;
 
 const rateStore = new Map();
+const idempotencyStore = new Map();
+const IDEMPOTENCY_TTL_MS = 120000;
+const IDEMPOTENCY_MAX = 800;
+const UPSTREAM_CONNECT_TIMEOUT_MS = 30000;
+const REQUEST_ID_RE = /^[A-Za-z0-9_-]{6,80}$/;
+
+function sanitizeLogText(v, maxLen) {
+  let s = String(v == null ? '' : v);
+  // Never log secrets / credentials / bearer tokens.
+  s = s.replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***');
+  s = s.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer ***');
+  s = s.replace(/[A-Za-z0-9._-]{24,}/g, function (m) {
+    return /^[0-9a-f-]{24,}$/i.test(m) || /^[A-Za-z0-9_-]{32,}$/.test(m) ? '***' : m;
+  });
+  s = s.replace(/\s+/g, ' ').trim();
+  return maxLen ? s.slice(0, maxLen) : s;
+}
+
+function logEvent(level, fields) {
+  try {
+    const entry = Object.assign({ ts: new Date().toISOString(), source: 'server' }, fields || {});
+    const fn = level === 'error' ? console.error : (level === 'warn' ? console.warn : console.log);
+    fn.call(console, '[v-ing-ai] ' + JSON.stringify(entry));
+  } catch (e) {}
+}
+
+function makeRequestId() {
+  return 'srv_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+}
+
+function requestMeta(request) {
+  const hid = request.headers.get('X-Request-Id') || '';
+  const hsid = request.headers.get('X-Session-Id') || '';
+  return {
+    requestId: REQUEST_ID_RE.test(hid) ? hid : makeRequestId(),
+    sessionId: REQUEST_ID_RE.test(hsid) ? hsid : 'anon'
+  };
+}
+
+function pruneIdempotency(now) {
+  for (const [k, ts] of idempotencyStore) {
+    if (now - ts > IDEMPOTENCY_TTL_MS) idempotencyStore.delete(k);
+  }
+  while (idempotencyStore.size > IDEMPOTENCY_MAX) {
+    const first = idempotencyStore.keys().next();
+    if (first.done) break;
+    idempotencyStore.delete(first.value);
+  }
+}
+
+// Returns false when the same client requestId was already accepted recently.
+function markRequestId(id, now) {
+  pruneIdempotency(now);
+  if (!id) return true;
+  if (idempotencyStore.has(id)) return false;
+  idempotencyStore.set(id, now);
+  return true;
+}
 
 function corsHeaders(request) {
   const origin = request.headers.get('Origin') || '';
@@ -351,7 +409,8 @@ function corsHeaders(request) {
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Password',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Password, X-Request-Id, X-Session-Id',
+    'Access-Control-Expose-Headers': 'X-Request-Id, X-Upstream-Status, Retry-After',
     'Access-Control-Max-Age': '86400',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     'X-Content-Type-Options': 'nosniff',
@@ -489,7 +548,8 @@ function normalizePayload(body, cfg, modelOverride) {
   };
 }
 
-async function extractMemories(env, chatCfg, apiKey, userText, existingBlock) {
+async function extractMemories(env, chatCfg, apiKey, userText, existingBlock, logCtx) {
+  const base = Object.assign({ route: 'memory', requestId: (logCtx && logCtx.requestId) || '', sessionId: (logCtx && logCtx.sessionId) || '' }, {});
   try {
     const res = await fetch(chatCfg.url, {
       method: 'POST',
@@ -514,7 +574,7 @@ async function extractMemories(env, chatCfg, apiKey, userText, existingBlock) {
       })
     });
     if (!res.ok) {
-      console.error('[v-ing-ai] memory extract upstream', res.status);
+      logEvent('warn', Object.assign({}, base, { errorType: 'memory_upstream', apiStatus: res.status, errorMessage: 'memory extract upstream ' + res.status }));
       return;
     }
     const json = await res.json();
@@ -524,7 +584,7 @@ async function extractMemories(env, chatCfg, apiKey, userText, existingBlock) {
     const items = Array.isArray(parsed.memories) ? parsed.memories : [];
     if (items.length) await saveMemories(env, items.slice(0, 6), 'auto');
   } catch (e) {
-    console.error('[v-ing-ai] memory extract failed:', e && e.message);
+    logEvent('warn', Object.assign({}, base, { errorType: 'memory_extract_failed', errorMessage: sanitizeLogText(e && e.message, 160) }));
   }
 }
 
@@ -550,38 +610,76 @@ export async function onRequestGet(context) {
 export async function onRequestPost(context) {
   const { request, env } = context;
   const hdrs = corsHeaders(request);
+  const startedAt = Date.now();
+  const meta = requestMeta(request);
+  const logBase = {
+    requestId: meta.requestId,
+    sessionId: meta.sessionId,
+    route: '/api/v-ing-ai',
+    provider: null,
+    model: null,
+    upstreamStatus: null
+  };
+
+  function baseHeaders(extra) {
+    return Object.assign({}, hdrs, { 'X-Request-Id': meta.requestId }, extra || {});
+  }
+  function finish(status, errorType, errorMessage, extra) {
+    logEvent(status >= 400 ? 'error' : 'info', Object.assign({}, logBase, {
+      apiStatus: status,
+      durationMs: Date.now() - startedAt,
+      errorType: errorType || null,
+      errorMessage: sanitizeLogText(errorMessage || '', 200)
+    }, extra || {}));
+  }
+  function jr(data, status, errorType, extraHeaders, logExtra) {
+    finish(status, errorType, (data && (data.error || data.message)) || '', logExtra);
+    var h = baseHeaders(extraHeaders);
+    if (logExtra && logExtra.upstreamStatus != null) {
+      h['X-Upstream-Status'] = String(logExtra.upstreamStatus);
+    }
+    return jsonResp(data, status, h);
+  }
 
   const rl = checkRateLimit(getClientIP(request));
   if (!rl.allowed) {
-    return jsonResp(
+    return jr(
       { error: 'Too many requests', retryAfter: rl.retryAfter },
       429,
-      { ...hdrs, 'Retry-After': String(rl.retryAfter) }
+      'rate_limited',
+      { 'Retry-After': String(rl.retryAfter) }
     );
   }
 
   if (!checkPassword(request, env)) {
-    return jsonResp({ error: 'Unauthorized' }, 403, hdrs);
+    return jr({ error: 'Unauthorized' }, 403, 'auth_failed');
   }
 
   const declaredLength = Number(request.headers.get('content-length') || 0);
   if (declaredLength > MAX_BODY_BYTES) {
-    return jsonResp({ error: 'Payload too large' }, 413, hdrs);
+    return jr({ error: 'Payload too large' }, 413, 'payload_too_large');
   }
 
   let body;
   try {
     body = await request.json();
   } catch (e) {
-    return jsonResp({ error: 'Invalid JSON' }, 400, hdrs);
+    return jr({ error: 'Invalid JSON' }, 400, 'invalid_json');
+  }
+
+  // Body requestId acts as a fallback when the header is missing.
+  if ((!request.headers.get('X-Request-Id')) && body && typeof body.requestId === 'string' && REQUEST_ID_RE.test(body.requestId)) {
+    meta.requestId = body.requestId;
+    logBase.requestId = body.requestId;
   }
 
   // 服务商决定 Key 来源、上游地址与模型白名单（body.provider 由前端传入）
   const provider = normalizeProvider(body.provider);
   const cfg = providerConfig(provider);
+  logBase.provider = provider;
   const resolvedKey = await resolveProviderKey(env, provider);
   if (!resolvedKey.key) {
-    return jsonResp({ error: 'AI not configured', provider }, 503, hdrs);
+    return jr({ error: 'AI not configured', provider }, 503, 'config_missing');
   }
   const apiKey = resolvedKey.key;
 
@@ -589,10 +687,23 @@ export async function onRequestPost(context) {
   const providerOpts = await resolveProviderOptions(env, provider);
   const chatUrl = providerOpts.url;
   const chatModel = providerOpts.effectiveModel;
+  logBase.model = chatModel || null;
 
   const payload = normalizePayload(body, cfg, providerOpts.model);
   if (payload.error) {
-    return jsonResp({ error: payload.error }, 400, hdrs);
+    return jr({ error: payload.error }, 400, 'bad_request');
+  }
+  logBase.model = payload.model || logBase.model;
+
+  // Front-end requestId is unique per send/retry; a repeated id within the TTL
+  // is treated as an accidental duplicate and never forwarded upstream.
+  const now = Date.now();
+  if (!markRequestId(meta.requestId, now)) {
+    logEvent('warn', Object.assign({}, logBase, {
+      apiStatus: 409, durationMs: Date.now() - startedAt,
+      errorType: 'duplicate_request', errorMessage: 'duplicate requestId'
+    }));
+    return jsonResp({ error: 'Duplicate request' }, 409, baseHeaders());
   }
 
   // Load long-term memory into the system prompt. Failures are non-fatal:
@@ -604,7 +715,10 @@ export async function onRequestPost(context) {
       const rows = await loadMemories(env, 60);
       memoryBlock = buildMemoryBlock(rows);
     } catch (e) {
-      console.error('[v-ing-ai] memory load failed:', e && e.message);
+      logEvent('warn', Object.assign({}, logBase, {
+        route: 'memory', errorType: 'memory_load_failed',
+        errorMessage: sanitizeLogText(e && e.message, 160)
+      }));
     }
   }
   if (memoryBlock && payload.messages[0] && payload.messages[0].role === 'system') {
@@ -612,6 +726,10 @@ export async function onRequestPost(context) {
   }
 
   let upstream;
+  const upstreamController = new AbortController();
+  const upstreamTimer = setTimeout(function () {
+    try { upstreamController.abort(); } catch (e) {}
+  }, UPSTREAM_CONNECT_TIMEOUT_MS);
   try {
     const upstreamBody = {
       model: payload.model,
@@ -631,36 +749,75 @@ export async function onRequestPost(context) {
         'Authorization': 'Bearer ' + apiKey,
         'Accept': 'text/event-stream'
       },
-      body: JSON.stringify(upstreamBody)
+      body: JSON.stringify(upstreamBody),
+      signal: upstreamController.signal
     });
+    clearTimeout(upstreamTimer);
   } catch (e) {
-    console.error('[v-ing-ai] upstream fetch failed:', e && e.message);
-    return jsonResp({ error: 'Upstream unavailable' }, 502, hdrs);
+    clearTimeout(upstreamTimer);
+    const aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || '')));
+    if (aborted) {
+      return jr({ error: 'Upstream timeout' }, 504, 'upstream_timeout');
+    }
+    logEvent('error', Object.assign({}, logBase, {
+      apiStatus: 502, durationMs: Date.now() - startedAt,
+      errorType: 'upstream_unreachable',
+      errorMessage: sanitizeLogText(e && e.message, 160)
+    }));
+    return jsonResp({ error: 'Upstream unavailable' }, 502, baseHeaders());
   }
 
   if (!upstream.ok) {
     const detail = await upstream.text().catch(() => '');
-    console.error('[v-ing-ai] upstream', upstream.status, detail.slice(0, 500));
-    // 401/403 means the stored key is invalid or revoked — surface it as a
-    // configuration problem so the settings panel can be pointed at.
-    if (upstream.status === 401 || upstream.status === 403) {
-      return jsonResp({ error: 'Invalid key' }, 503, hdrs);
-    }
-    // 识别中转站/官方返回的「模型不可用」类错误（如分组无渠道、模型不存在），
-    // 只透传其中的 message 文本，便于在设置里定位模型或令牌分组问题。
     let upstreamMsg = '';
     try {
       const j = JSON.parse(detail);
       const raw = (j && j.error && (j.error.message || j.error)) || (j && j.message) || '';
       upstreamMsg = typeof raw === 'string' ? raw : '';
     } catch (e) {}
+    const logExtra = { upstreamStatus: upstream.status };
+
+    // 401/403 means the stored key is invalid or revoked — surface it as a
+    // configuration problem so the settings panel can be pointed at.
+    if (upstream.status === 401 || upstream.status === 403) {
+      return jr({ error: 'Invalid key' }, 503, 'invalid_key', null, { upstreamStatus: upstream.status });
+    }
+    // 识别中转站/官方返回的「模型不可用」类错误（如分组无渠道、模型不存在），
+    // 只透传其中的 message 文本，便于在设置里定位模型或令牌分组问题。
     const modelIssue = /分组|无可用渠道|没有该模型|模型.{0,8}(不存在|不可用|无权限|未找到)|model.{0,20}(not found|not exist|no available|unavailable|not allowed|not supported|not permitted|does not exist)/i.test(upstreamMsg)
       || upstream.status === 404;
     if (modelIssue) {
-      return jsonResp({ error: 'Model unavailable', detail: upstreamMsg.slice(0, 200) }, 503, hdrs);
+      return jr(
+        { error: 'Model unavailable', detail: sanitizeLogText(upstreamMsg, 160) },
+        503, 'model_unavailable', null,
+        { upstreamStatus: upstream.status, errorMessage: upstreamMsg }
+      );
+    }
+    if (upstream.status === 429) {
+      let retryAfter = Number(upstream.headers.get('retry-after') || 0);
+      if (!Number.isFinite(retryAfter) || retryAfter < 1) retryAfter = 10;
+      retryAfter = Math.min(120, Math.ceil(retryAfter));
+      return jr(
+        { error: 'Upstream busy', retryAfter },
+        429, 'upstream_rate_limited',
+        { 'Retry-After': String(retryAfter) },
+        { upstreamStatus: upstream.status, errorMessage: upstreamMsg || 'upstream rate limited' }
+      );
+    }
+    if (upstream.status === 408 || upstream.status === 504) {
+      return jr({ error: 'Upstream timeout' }, 504, 'upstream_timeout', null,
+        { upstreamStatus: upstream.status, errorMessage: upstreamMsg || 'upstream timeout' });
+    }
+    if (upstream.status === 400 || upstream.status === 413 || upstream.status === 422) {
+      return jr(
+        { error: 'Upstream rejected request', detail: sanitizeLogText(upstreamMsg, 160) },
+        400, 'upstream_bad_request', null,
+        { upstreamStatus: upstream.status, errorMessage: upstreamMsg || 'upstream rejected request' }
+      );
     }
     // Do not leak upstream error bodies (may contain key/quota details).
-    return jsonResp({ error: 'Upstream error' }, 502, hdrs);
+    return jr({ error: 'Upstream error' }, 502, 'upstream_error', null,
+      { upstreamStatus: upstream.status, errorMessage: upstreamMsg || ('upstream status ' + upstream.status) });
   }
 
   // Distil durable facts from this turn in the background. waitUntil keeps it
@@ -674,19 +831,24 @@ export async function onRequestPost(context) {
       .join('\n---\n')
       .slice(0, 2000);
     if (recentUserText) {
-      context.waitUntil(extractMemories(env, { url: chatUrl, model: chatModel }, apiKey, recentUserText, memoryBlock));
+      context.waitUntil(extractMemories(
+        env, { url: chatUrl, model: chatModel }, apiKey, recentUserText, memoryBlock,
+        { requestId: meta.requestId, sessionId: meta.sessionId }
+      ));
     }
   }
+
+  finish(200, null, '', { upstreamStatus: upstream.status });
 
   // Pass the SSE stream through untouched; the browser parser handles it.
   return new Response(upstream.body, {
     status: 200,
-    headers: {
-      ...hdrs,
+    headers: Object.assign(baseHeaders(), {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-store, no-transform',
       'Connection': 'keep-alive',
-      'X-Accel-Buffering': 'no'
-    }
+      'X-Accel-Buffering': 'no',
+      'X-Upstream-Status': String(upstream.status || 200)
+    })
   });
 }
