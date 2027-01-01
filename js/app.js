@@ -2763,7 +2763,13 @@
   var AI_ICONS={
     copy:'<svg class="ic-copy" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
     check:'<svg class="ic-check" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
-    caret:'<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>'
+    caret:'<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>',
+    scan:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/><path d="M9 9h6"/><path d="M9 15h6"/></svg>',
+    alert:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+    text:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h12"/><path d="M4 18h8"/></svg>',
+    key:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8"/><path d="m16 7 2 2"/><path d="m14 9 2 2"/></svg>',
+    desc:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10"/><path d="M7 13h7"/></svg>',
+    edit:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>'
   };
   var AI_QUOTE_HEAD='引用内容：';
   var aiQuoteText='';
@@ -4001,7 +4007,9 @@
     if(!aiChatInput||aiBusy)return;
     aiUnlockAudio();
     var text=aiChatInput.value.trim();
-    if(!text)return;
+    var pendingImage=aiImageState;
+    if(!text&&!pendingImage)return;
+    if(pendingImage){ aiSendImage(pendingImage,text); return; }
     AI_USER_TURN_TEXT=text;
 
     var pwd=_getWsPassword();
@@ -4206,6 +4214,787 @@
   }
 
   /* ================================================================
+     Vmi Image Upload & Vision Recognition (structured, confirm-first)
+     ================================================================ */
+  var AI_IMAGE_TYPES=['image/jpeg','image/png','image/webp'];
+  var AI_IMAGE_MAX_BYTES=10*1024*1024;
+  var AI_IMAGE_MAX_DATA_CHARS=6*1024*1024;
+  var AI_IMAGE_MAX_DIM=1600;
+  var aiImageState=null;
+  var aiDragDepth=0;
+
+  function aiFormatBytes(n){
+    n=Number(n)||0;
+    if(n<1024)return n+' B';
+    if(n<1024*1024)return (n/1024).toFixed(n<10240?1:0)+' KB';
+    return (n/1024/1024).toFixed(2)+' MB';
+  }
+
+  function aiImageFail(msg){
+    aiSetStatus(msg);
+    if(aiChatLog)aiAddBubble('error',msg);
+  }
+
+  function aiInferImageType(file){
+    var t=((file&&file.type)||'').toLowerCase();
+    if(t)return t;
+    var n=((file&&file.name)||'').toLowerCase();
+    if(/\.jpe?g$/.test(n))return 'image/jpeg';
+    if(/\.png$/.test(n))return 'image/png';
+    if(/\.webp$/.test(n))return 'image/webp';
+    return '';
+  }
+
+  function aiRenderAttachment(){
+    var card=document.getElementById('aiAttachCard');
+    var thumb=document.getElementById('aiAttachThumb');
+    var nameEl=document.getElementById('aiAttachName');
+    var sizeEl=document.getElementById('aiAttachSize');
+    if(!card)return;
+    if(!aiImageState){
+      card.hidden=true;
+      if(thumb)thumb.removeAttribute('src');
+      if(nameEl)nameEl.textContent='';
+      if(sizeEl)sizeEl.textContent='';
+      return;
+    }
+    if(thumb)thumb.src=aiImageState.dataUrl;
+    if(nameEl)nameEl.textContent=aiImageState.name;
+    if(sizeEl)sizeEl.textContent=aiFormatBytes(aiImageState.size);
+    card.hidden=false;
+  }
+
+  function aiClearImageAttachment(){
+    var st=aiImageState;
+    aiImageState=null;
+    aiRenderAttachment();
+    ['aiImageInput','aiCameraInput'].forEach(function(id){
+      var inp=document.getElementById(id);
+      if(inp){ try{ inp.value=''; }catch(e){} }
+    });
+    if(st){ st.dataUrl=''; }
+  }
+
+  function aiHandleImageFile(file){
+    if(!file)return;
+    var zh=lang==='zh';
+    var type=aiInferImageType(file);
+    if(AI_IMAGE_TYPES.indexOf(type)<0){
+      aiImageFail(zh?'不支持的图片格式，仅支持 JPG / PNG / WEBP。':'Unsupported image format. Only JPG / PNG / WEBP are allowed.');
+      return;
+    }
+    if(file.size>AI_IMAGE_MAX_BYTES){
+      aiImageFail(zh?'图片过大（'+aiFormatBytes(file.size)+'），最大支持 10MB。':'Image too large ('+aiFormatBytes(file.size)+'). Maximum is 10MB.');
+      return;
+    }
+    if(file.size<=0){
+      aiImageFail(zh?'图片文件为空或无法读取。':'The image file is empty or unreadable.');
+      return;
+    }
+    var reader=new FileReader();
+    reader.onerror=function(){
+      aiImageFail(zh?'图片读取失败，请重试。':'Failed to read the image. Please try again.');
+    };
+    reader.onload=function(){
+      aiPrepareImageData(String(reader.result||''),file,type);
+    };
+    try{ reader.readAsDataURL(file); }catch(e){
+      aiImageFail(zh?'图片读取失败，请重试。':'Failed to read the image. Please try again.');
+    }
+  }
+
+  function aiPrepareImageData(dataUrl,file,type){
+    var zh=lang==='zh';
+    if(!dataUrl){ aiImageFail(zh?'图片读取失败，请重试。':'Failed to read the image. Please try again.'); return; }
+    var img=new Image();
+    function decodeFail(){
+      aiImageFail(zh?'无法解析该图片，请更换图片后重试。':'Could not decode the image. Try another file.');
+    }
+    img.onerror=decodeFail;
+    img.onload=function(){
+      try{
+        var w=img.naturalWidth||img.width;
+        var h=img.naturalHeight||img.height;
+        if(!w||!h){ decodeFail(); return; }
+        var outUrl=dataUrl,outMime=type;
+        var needsResize=w>AI_IMAGE_MAX_DIM||h>AI_IMAGE_MAX_DIM;
+        var tooBigForSend=dataUrl.length>AI_IMAGE_MAX_DATA_CHARS;
+        if(needsResize||tooBigForSend||type==='image/webp'){
+          var scale=Math.min(1,AI_IMAGE_MAX_DIM/Math.max(w,h));
+          var cw=Math.max(1,Math.round(w*scale));
+          var ch=Math.max(1,Math.round(h*scale));
+          var canvas=document.createElement('canvas');
+          canvas.width=cw; canvas.height=ch;
+          var ctx=canvas.getContext('2d');
+          ctx.fillStyle='#ffffff';
+          ctx.fillRect(0,0,cw,ch);
+          ctx.drawImage(img,0,0,cw,ch);
+          outMime='image/jpeg';
+          outUrl=canvas.toDataURL('image/jpeg',0.86);
+          var dim=Math.max(cw,ch);
+          while(outUrl.length>AI_IMAGE_MAX_DATA_CHARS&&dim>640){
+            dim=Math.round(dim*0.75);
+            var s2=dim/Math.max(cw,ch);
+            var c2=document.createElement('canvas');
+            c2.width=Math.max(1,Math.round(cw*s2));
+            c2.height=Math.max(1,Math.round(ch*s2));
+            var x2=c2.getContext('2d');
+            x2.fillStyle='#ffffff';
+            x2.fillRect(0,0,c2.width,c2.height);
+            x2.drawImage(img,0,0,c2.width,c2.height);
+            outUrl=c2.toDataURL('image/jpeg',0.8);
+            outMime='image/jpeg';
+          }
+          w=canvas.width; h=canvas.height;
+        }
+        if(outUrl.length>AI_IMAGE_MAX_DATA_CHARS){
+          aiImageFail(zh?'图片压缩后仍然过大，请更换更小的图片。':'Image is still too large after compression. Try a smaller image.');
+          return;
+        }
+        var name=(file&&file.name)?String(file.name):(zh?'图片':'image');
+        if(name.length>80)name=name.slice(0,77)+'...';
+        aiImageState={dataUrl:outUrl,name:name,size:file.size||0,mime:outMime,width:w,height:h};
+        aiRenderAttachment();
+        aiSetStatus('');
+        if(aiChatInput){ try{ aiChatInput.focus(); }catch(e){} }
+      }catch(e){
+        aiImageFail(zh?'图片处理失败，请重试。':'Failed to process the image. Please try again.');
+      }
+    };
+    img.src=dataUrl;
+  }
+
+  function aiShowDropOverlay(on){
+    var el=document.getElementById('aiDropOverlay');
+    if(el)el.classList.toggle('show',!!on);
+  }
+
+  function aiVisionDefaultPromptText(){
+    return lang==='zh'?'请识别这张图片':'Please read this image';
+  }
+
+  function aiVisionConfidenceInfo(conf){
+    conf=Number(conf);
+    if(!isFinite(conf))conf=60;
+    if(conf>=80)return {level:'high',zh:'较高',en:'High'};
+    if(conf>=55)return {level:'medium',zh:'中等',en:'Medium'};
+    return {level:'low',zh:'较低',en:'Low'};
+  }
+
+  function aiVisionSummaryMarkdown(data,meta){
+    var zh=lang==='zh';
+    var ki=data.key_info||{};
+    var cf=aiVisionConfidenceInfo(data.confidence);
+    function join(arr){ return (arr&&arr.length)?arr.join('、'):(zh?'无':'None'); }
+    var lines=[];
+    lines.push((zh?'**图片识别结果**':'**Image recognition**')+((meta&&meta.name)?(' · '+meta.name):''));
+    lines.push('');
+    lines.push(zh?'**识别到的文字**':'**Recognized text**');
+    lines.push('');
+    lines.push(data.recognized_text||(zh?'（未识别到清晰文字）':'(No clear text detected)'));
+    lines.push('');
+    lines.push(zh?'**关键信息**':'**Key information**');
+    lines.push('- '+(zh?'日期：':'Dates: ')+join(ki.dates));
+    lines.push('- '+(zh?'人物：':'People: ')+join(ki.people));
+    lines.push('- '+(zh?'数量：':'Quantities: ')+join(ki.quantities));
+    lines.push('- '+(zh?'任务：':'Tasks: ')+join(ki.tasks));
+    lines.push('- '+(zh?'场景：':'Scene: ')+(ki.scene||(zh?'未识别到':'Not detected')));
+    lines.push('');
+    lines.push(zh?'**置信度与不确定内容**':'**Confidence & uncertainties**');
+    lines.push('- '+(zh?'置信度：':'Confidence: ')+data.confidence+'% ('+(zh?cf.zh:cf.en)+')');
+    var unc=(data.uncertainties&&data.uncertainties.length)?data.uncertainties:[];
+    if(unc.length){
+      unc.forEach(function(u){ lines.push('- '+(zh?'不确定：':'Uncertain: ')+u); });
+    }else{
+      lines.push('- '+(zh?'未发现明显不确定内容':'No obvious uncertainties'));
+    }
+    lines.push('');
+    lines.push(zh?'**简要描述**':'**Brief description**');
+    lines.push(data.description||(zh?'（无描述）':'(No description)'));
+    return lines.join('\n');
+  }
+
+  function aiVisionTargetLabel(target){
+    var zh=lang==='zh';
+    if(target==='report')return zh?'日报':'Daily report';
+    if(target==='mindmap')return zh?'影视创作':'Mindmap';
+    if(target==='plan')return zh?'计划表':'Plan';
+    return target||'';
+  }
+
+  function aiVisionSuggestionDetail(s){
+    var zh=lang==='zh';
+    var a=(s&&s.args)||{};
+    var lines=[];
+    if(s&&s.tool==='update_streamer'){
+      if(a.action==='set_count'){
+        lines.push(zh?'操作：修改拍摄/剪辑数量':'Action: update count');
+        lines.push((zh?'主播：':'Streamer: ')+a.name);
+        lines.push((zh?'项目：':'Field: ')+(a.field==='shoot'?(zh?'拍摄':'Shoot'):(zh?'剪辑':'Edit'))+' → '+a.value);
+        lines.push((zh?'月份：':'Month: ')+(a.month||(zh?'当前选中月份':'current selected month')));
+      }else if(a.action==='rename'){
+        lines.push(zh?'操作：重命名主播':'Action: rename streamer');
+        lines.push((zh?'原名：':'Old name: ')+a.name+' → '+(zh?'新名：':'New name: ')+a.newName);
+        if(a.month)lines.push((zh?'月份：':'Month: ')+a.month);
+      }else if(a.action==='add'){
+        lines.push(zh?'操作：新增主播':'Action: add streamer');
+        lines.push((zh?'主播：':'Streamer: ')+a.name);
+        if(a.month)lines.push((zh?'月份：':'Month: ')+a.month);
+      }else if(a.action==='remove'){
+        lines.push(zh?'操作：删除主播':'Action: remove streamer');
+        lines.push((zh?'主播：':'Streamer: ')+a.name);
+        if(a.month)lines.push((zh?'月份：':'Month: ')+a.month);
+      }
+    }else if(s&&s.tool==='update_mindmap'){
+      var labels={add_phase:zh?'新增期数':'add phase',update_phase:zh?'更新期数':'update phase',delete_phase:zh?'删除期数':'delete phase',add_node:zh?'新增环节':'add node',update_node:zh?'更新环节':'update node',delete_node:zh?'删除环节':'delete node',add_item:zh?'新增条目':'add item',update_item:zh?'更新条目':'update item',delete_item:zh?'删除条目':'delete item'};
+      lines.push((zh?'操作：':'Action: ')+(labels[a.action]||a.action));
+      if(a.phase)lines.push((zh?'期数：':'Phase: ')+a.phase);
+      if(a.node)lines.push((zh?'环节：':'Node: ')+a.node);
+      if(a.item)lines.push((zh?'条目：':'Item: ')+a.item);
+      if(a.title)lines.push((zh?'标题：':'Title: ')+a.title);
+      if(a.centerTitle)lines.push((zh?'中心标题：':'Center title: ')+a.centerTitle);
+      if(a.note)lines.push((zh?'内容：':'Content: ')+a.note);
+    }
+    return lines.join('\n');
+  }
+
+  // Client-side whitelist + shape check: only existing write tools can ever be
+  // confirmed, and only after the user explicitly clicks "确认写入".
+  function aiVisionSanitizeSuggestions(list){
+    if(!Array.isArray(list))return [];
+    var out=[];
+    list.forEach(function(s){
+      if(!s||typeof s!=='object')return;
+      var tool=String(s.tool||'');
+      var args=(s.args&&typeof s.args==='object')?s.args:null;
+      if(!args)return;
+      var summary=String(s.summary||'').slice(0,200);
+      if(tool==='update_streamer'){
+        var action=String(args.action||'');
+        var name=String(args.name||'').trim();
+        if(['set_count','rename','add','remove'].indexOf(action)<0||!name||name.length>40)return;
+        var clean={action:action,name:name};
+        if(action==='set_count'){
+          var field=String(args.field||'');
+          var val=Number(args.value);
+          if((field!=='shoot'&&field!=='edit')||!isFinite(val)||val<0||val>1000000)return;
+          clean.field=field;
+          clean.value=Math.floor(val);
+        }
+        if(action==='rename'){
+          var nn=String(args.newName||'').trim();
+          if(!nn||nn.length>40)return;
+          clean.newName=nn;
+        }
+        if(args.month&&/^\d{4}-\d{2}$/.test(String(args.month)))clean.month=String(args.month);
+        out.push({target:'report',summary:summary||'写入主播日报',tool:tool,args:clean});
+      }else if(tool==='update_mindmap'){
+        var mapActs=['add_phase','update_phase','delete_phase','add_node','update_node','delete_node','add_item','update_item','delete_item'];
+        var act=String(args.action||'');
+        if(mapActs.indexOf(act)<0)return;
+        var clean2={action:act};
+        var limits={phase:120,node:120,item:160,title:200,note:4000,centerTitle:200};
+        Object.keys(limits).forEach(function(k){
+          if(args[k]!=null){
+            var v=String(args[k]).slice(0,limits[k]);
+            if(v)clean2[k]=v;
+          }
+        });
+        if((act==='update_item'||act==='delete_item')&&!clean2.item)return;
+        if(['add_node','update_node','delete_node','add_item','update_item','delete_item'].indexOf(act)>=0&&!clean2.node)return;
+        out.push({target:'mindmap',summary:summary||'写入影视创作',tool:tool,args:clean2});
+      }
+      // target "plan" has no AI write tool — never executable here
+    });
+    return out.slice(0,4);
+  }
+
+  function aiVisionRunSuggestions(sugs, actionsEl, resultEl){
+    var zh=lang==='zh';
+    if(actionsEl)actionsEl.querySelectorAll('button').forEach(function(b){ b.disabled=true; });
+    var notes=[],errors=[];
+    sugs.forEach(function(s){
+      var res;
+      try{ res=aiRunTool(s.tool,JSON.stringify(s.args||{}),''); }
+      catch(e){ res={ok:false,error:String((e&&e.message)||'failed')}; }
+      if(res&&res.ok){
+        notes.push(aiToolNote(s.tool,res));
+      }else{
+        var err=(res&&res.error)||'failed';
+        if(err==='auth_required')err=zh?'工作台未解锁或登录已过期，请重新解锁后再试':'Workspace locked — unlock and try again';
+        errors.push((zh?'写入失败：':'Write failed: ')+err);
+      }
+    });
+    if(resultEl){
+      resultEl.style.display='';
+      if(errors.length&&notes.length){
+        resultEl.className='ai-vision-write-result fail';
+        resultEl.textContent=(zh?'部分成功：':'Partial: ')+notes.join('；')+'；'+errors.join('；');
+      }else if(errors.length){
+        resultEl.className='ai-vision-write-result fail';
+        resultEl.textContent=errors.join('；');
+      }else{
+        resultEl.className='ai-vision-write-result ok';
+        resultEl.textContent=(zh?'已写入：':'Written: ')+notes.join('；');
+      }
+    }
+    if(notes.length)aiAddActionLine(notes.join(' · '));
+    if(actionsEl)actionsEl.style.display='none';
+  }
+
+  function aiRenderVisionCard(bodyEl,data,meta){
+    if(!bodyEl)return;
+    var zh=lang==='zh';
+    var d=document.createElement('div');
+    d.className='ai-vision-card';
+
+    var head=document.createElement('div');
+    head.className='ai-vision-head';
+    var title=document.createElement('span');
+    title.className='ai-vision-title';
+    title.innerHTML=AI_ICONS.scan;
+    var tspan=document.createElement('span');
+    tspan.textContent=zh?'图片识别结果':'Image recognition';
+    title.appendChild(tspan);
+    head.appendChild(title);
+    if(meta&&meta.name){
+      var file=document.createElement('span');
+      file.className='ai-vision-file';
+      file.textContent=meta.name;
+      head.appendChild(file);
+    }
+    var cf=aiVisionConfidenceInfo(data.confidence);
+    var badge=document.createElement('span');
+    badge.className='ai-vision-badge '+cf.level;
+    badge.textContent=(zh?'置信度 ':'Confidence ')+data.confidence+'% · '+(zh?cf.zh:cf.en);
+    head.appendChild(badge);
+    d.appendChild(head);
+
+    var warnings=[];
+    if(data.is_blurry)warnings.push(zh?'图片较模糊，部分内容可能识别不准确，请核对。':'The image is blurry; some details may be inaccurate.');
+    if(data.is_incomplete)warnings.push(zh?'图片内容可能不完整（被截断或遮挡），未显示的部分不会被猜测。':'The image may be incomplete; missing parts were not guessed.');
+    if(cf.level==='low')warnings.push(zh?'整体识别置信度较低，请谨慎使用以下结果。':'Overall confidence is low — treat the following result with caution.');
+    if(warnings.length){
+      var warn=document.createElement('div');
+      warn.className='ai-vision-warn'+(cf.level==='low'?' danger':'');
+      warn.innerHTML=AI_ICONS.alert;
+      var wtext=document.createElement('span');
+      wtext.textContent=warnings.join(' ');
+      warn.appendChild(wtext);
+      d.appendChild(warn);
+    }
+
+    function addSection(titleText,iconHtml){
+      var sec=document.createElement('div');
+      sec.className='ai-vision-sec';
+      var st=document.createElement('div');
+      st.className='ai-vision-sec-title';
+      if(iconHtml)st.innerHTML=iconHtml;
+      var sp=document.createElement('span');
+      sp.textContent=titleText;
+      st.appendChild(sp);
+      sec.appendChild(st);
+      d.appendChild(sec);
+      return sec;
+    }
+
+    var secText=addSection(zh?'识别到的文字':'Recognized text',AI_ICONS.text);
+    if(data.recognized_text){
+      var pre=document.createElement('pre');
+      pre.className='ai-vision-text';
+      pre.textContent=data.recognized_text;
+      secText.appendChild(pre);
+    }else{
+      var empty=document.createElement('div');
+      empty.className='ai-vision-empty';
+      empty.textContent=zh?'未识别到清晰文字':'No clear text detected';
+      secText.appendChild(empty);
+    }
+
+    var secKey=addSection(zh?'关键信息':'Key information',AI_ICONS.key);
+    var kv=document.createElement('div');
+    kv.className='ai-vision-kv';
+    var ki=data.key_info||{};
+    function addRow(label,values,isScene){
+      var row=document.createElement('div');
+      row.className='ai-vision-kv-row';
+      var k=document.createElement('div');
+      k.className='ai-vision-kv-key';
+      k.textContent=label;
+      var v=document.createElement('div');
+      v.className='ai-vision-kv-val';
+      if(isScene){
+        v.textContent=values||(zh?'未识别到':'Not detected');
+        if(!values)v.style.color='var(--text-tertiary)';
+      }else if(values&&values.length){
+        var chips=document.createElement('div');
+        chips.className='ai-vision-chips';
+        values.forEach(function(x){
+          var chip=document.createElement('span');
+          chip.className='ai-vision-chip';
+          chip.textContent=x;
+          chips.appendChild(chip);
+        });
+        v.appendChild(chips);
+      }else{
+        v.textContent=zh?'未识别到':'Not detected';
+        v.style.color='var(--text-tertiary)';
+      }
+      row.appendChild(k);
+      row.appendChild(v);
+      kv.appendChild(row);
+    }
+    addRow(zh?'日期':'Dates',ki.dates);
+    addRow(zh?'人物':'People',ki.people);
+    addRow(zh?'数量':'Quantities',ki.quantities);
+    addRow(zh?'任务':'Tasks',ki.tasks);
+    addRow(zh?'场景':'Scene',ki.scene,true);
+    secKey.appendChild(kv);
+
+    var secUnc=addSection(zh?'置信度与不确定内容':'Confidence & uncertainties',AI_ICONS.alert);
+    if(data.uncertainties&&data.uncertainties.length){
+      var ul=document.createElement('ul');
+      ul.className='ai-vision-uncertain-list';
+      data.uncertainties.forEach(function(u){
+        var li=document.createElement('li');
+        li.textContent=u;
+        ul.appendChild(li);
+      });
+      secUnc.appendChild(ul);
+    }else{
+      var okNote=document.createElement('div');
+      okNote.className='ai-vision-empty';
+      okNote.textContent=zh?('未发现明显不确定内容（置信度 '+data.confidence+'%）'):('No obvious uncertainties (confidence '+data.confidence+'%)');
+      secUnc.appendChild(okNote);
+    }
+
+    var secDesc=addSection(zh?'简要描述':'Brief description',AI_ICONS.desc);
+    var dp=document.createElement('p');
+    dp.className='ai-vision-desc';
+    dp.textContent=data.description||(zh?'（无描述）':'(No description)');
+    secDesc.appendChild(dp);
+
+    var sugs=aiVisionSanitizeSuggestions(data.write_suggestions);
+    if(sugs.length){
+      var wbox=document.createElement('div');
+      wbox.className='ai-vision-writes';
+      var wt=document.createElement('div');
+      wt.className='ai-vision-writes-title';
+      wt.innerHTML=AI_ICONS.edit;
+      var wts=document.createElement('span');
+      wts.textContent=zh?'待写入内容（需你确认）':'Pending changes (needs your confirmation)';
+      wt.appendChild(wts);
+      wbox.appendChild(wt);
+      var wn=document.createElement('div');
+      wn.className='ai-vision-writes-note';
+      wn.textContent=zh?'识别结果不会自动修改任何数据。请核对以下待写入内容，确认后才会调用对应工具写入。':'Recognition never modifies data automatically. Review the pending changes; nothing is written until you confirm.';
+      wbox.appendChild(wn);
+      sugs.forEach(function(s){
+        var it=document.createElement('div');
+        it.className='ai-vision-write-item';
+        var top=document.createElement('div');
+        top.className='ai-vision-write-top';
+        var tag=document.createElement('span');
+        tag.className='ai-vision-target-tag';
+        tag.textContent=aiVisionTargetLabel(s.target);
+        top.appendChild(tag);
+        var sum=document.createElement('span');
+        sum.className='ai-vision-write-summary';
+        sum.textContent=s.summary||'';
+        top.appendChild(sum);
+        it.appendChild(top);
+        var det=document.createElement('pre');
+        det.className='ai-vision-write-detail';
+        det.textContent=aiVisionSuggestionDetail(s);
+        it.appendChild(det);
+        wbox.appendChild(it);
+      });
+      var resEl=document.createElement('div');
+      resEl.className='ai-vision-write-result';
+      resEl.style.display='none';
+      var acts=document.createElement('div');
+      acts.className='ai-vision-write-actions';
+      var okBtn=document.createElement('button');
+      okBtn.type='button';
+      okBtn.className='ai-vision-btn confirm';
+      okBtn.textContent=zh?'确认写入':'Confirm write';
+      var cancelBtn=document.createElement('button');
+      cancelBtn.type='button';
+      cancelBtn.className='ai-vision-btn cancel';
+      cancelBtn.textContent=zh?'取消':'Cancel';
+      okBtn.addEventListener('click',function(){
+        aiVisionRunSuggestions(sugs,acts,resEl);
+      });
+      cancelBtn.addEventListener('click',function(){
+        acts.style.display='none';
+        resEl.style.display='';
+        resEl.className='ai-vision-write-result canceled';
+        resEl.textContent=zh?'已取消，未写入任何数据。':'Canceled — nothing was written.';
+      });
+      acts.appendChild(cancelBtn);
+      acts.appendChild(okBtn);
+      wbox.appendChild(acts);
+      wbox.appendChild(resEl);
+      d.appendChild(wbox);
+    }
+
+    bodyEl.innerHTML='';
+    bodyEl.appendChild(d);
+  }
+
+  function aiVisionErrorCode(r){
+    var d=(r&&r.data)||{};
+    if(!r)return 'generic';
+    if(r.status===403)return 'auth';
+    if(r.status===429)return 'rate';
+    if(r.status===413||d.error==='Image too large')return 'too_large';
+    if(d.error==='Unsupported image format')return 'format';
+    if(d.error==='Vision not configured'||d.error==='Invalid key')return 'config';
+    if(d.error==='Model unavailable')return 'model';
+    if(d.error==='Vision not supported')return 'vision_unsupported';
+    if(d.error==='Timeout')return 'timeout';
+    if(d.error==='Upstream unavailable'||d.error==='Upstream error'||d.error==='Invalid recognition result')return 'network';
+    return 'generic';
+  }
+
+  function aiVisionErrorMessage(err){
+    var zh=lang==='zh';
+    var code=(err&&err.message)?err.message:'';
+    if(err&&err.name==='AbortError')return zh?'图片识别超时，请稍后重试。':'Image recognition timed out. Please try again.';
+    if(code==='auth')return aiErrorText('auth');
+    if(code==='rate')return zh?'识别请求过于频繁，请稍等片刻再试。':'Too many recognition requests. Please try again shortly.';
+    if(code==='too_large')return zh?'图片过大，请压缩后重试（最大支持 10MB）。':'Image is too large. Please compress it and retry (max 10MB).';
+    if(code==='format')return zh?'不支持的图片格式，仅支持 JPG / PNG / WEBP。':'Unsupported image format. Only JPG / PNG / WEBP are supported.';
+    if(code==='config')return zh?'视觉识别模型未配置：请前往「工作台 → 设置」填写 GPT (OpenAI) Key，并选择支持图片识别的模型（如 gpt-4o-mini）。':'Vision model is not configured. Add a GPT (OpenAI) key in Workspace → Settings with a vision-capable model (e.g. gpt-4o-mini).';
+    if(code==='model')return zh?'当前 GPT 模型不可用或不支持图片识别，请在设置中更换为支持视觉的模型（如 gpt-4o-mini / gpt-4o）。':'The current GPT model is unavailable or does not support images. Switch to a vision-capable model (e.g. gpt-4o-mini / gpt-4o).';
+    if(code==='vision_unsupported')return zh?'当前模型不支持图片输入，请更换支持视觉识别的模型。':'The current model does not accept images. Please select a vision-capable model.';
+    if(code==='timeout'||code==='network')return zh?'图片识别失败：网络超时或服务暂不可用，请稍后重试。':'Image recognition failed: network timeout or service unavailable. Please retry.';
+    return zh?'图片识别失败，请稍后重试。':'Image recognition failed. Please try again.';
+  }
+
+  function aiFinishVision(bubble,item,body,result,name,size){
+    if(!bubble||!item||!body){ aiResetComposer(); return; }
+    var summary=aiVisionSummaryMarkdown(result,{name:name});
+    item.classList.remove('streaming');
+    item._rawText=summary;
+    item._visionData=result;
+    item._visionMeta={name:name,size:size};
+    bubble._rawText=summary;
+    aiRenderVisionCard(body,result,{name:name});
+    if(aiMessages)aiMessages.push({role:'assistant',content:summary});
+    if(aiIsNearBottom())aiScrollToEnd();
+    aiResetComposer();
+  }
+
+  function aiSendImage(img,text){
+    if(!img||!img.dataUrl||aiBusy)return;
+    var zh=lang==='zh';
+    var pwd=_getWsPassword();
+    if(!pwd){
+      aiOpenDock();
+      aiRefreshLockState();
+      aiSetStatus(aiErrorText('auth'));
+      return;
+    }
+    if(aiChatEmpty)aiChatEmpty.style.display='none';
+    var baseText=text||aiVisionDefaultPromptText();
+    AI_USER_TURN_TEXT=baseText;
+    var quote=aiQuoteText||'';
+    var tag=zh?'[图片] ':'[Image] ';
+    var displayText=baseText+'\n'+tag+img.name;
+    var userContent=aiComposeUserContent(quote,displayText);
+    aiMessages.push({role:'user',content:userContent});
+    aiAddBubble('user',userContent);
+    aiPersistChat();
+    aiChatInput.value='';
+    aiChatInput.style.height='auto';
+    if(quote)aiClearQuote();
+    aiSaveDraftNow();
+
+    var payload={
+      image:img.dataUrl,
+      mime:img.mime,
+      lang:lang,
+      note:baseText.slice(0,300),
+      page_state:null
+    };
+    try{ payload.page_state=aiPageState(); }catch(e){}
+    var imageName=img.name,imageSize=img.size;
+    // Drop the preview + in-memory reference at once. The data URL only lives
+    // in the serialized request body below and is never persisted anywhere.
+    img.dataUrl='';
+    aiClearImageAttachment();
+
+    aiBusy=true;
+    if(aiChatSendBtn)aiChatSendBtn.disabled=true;
+    aiSetStatus('');
+
+    var bubble=aiAddBubble('assistant','',{streaming:true});
+    var item=bubble?bubble._item:null;
+    var body=bubble?bubble.querySelector('.ai-msg-body'):null;
+    if(body){
+      var pend=document.createElement('div');
+      pend.className='ai-vision-pending';
+      pend.innerHTML='<span class="ai-vision-spin"></span>';
+      var ptxt=document.createElement('span');
+      ptxt.textContent=zh?'正在识别图片，请稍候…':'Reading the image…';
+      pend.appendChild(ptxt);
+      body.innerHTML='';
+      body.appendChild(pend);
+    }
+    aiScrollToEnd();
+
+    var controller=new AbortController();
+    var watchdog=setTimeout(function(){ try{ controller.abort(); }catch(e){} },95000);
+    var reqPromise;
+    try{
+      reqPromise=fetch(WORKER_API+'/api/v-ing-ai-vision',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','X-Password':pwd},
+        body:JSON.stringify(payload),
+        signal:controller.signal
+      });
+    }catch(e){
+      clearTimeout(watchdog);
+      if(item&&item.parentNode)item.parentNode.removeChild(item);
+      var msg=aiVisionErrorMessage(e);
+      aiAddBubble('error',msg);
+      aiResetComposer();
+      aiSetStatus(msg);
+      return;
+    }
+    // The request body is already serialized; release the image reference.
+    payload.image='';
+    payload=null;
+
+    reqPromise.then(function(res){
+      return res.json().catch(function(){ return {}; }).then(function(data){
+        return {ok:res.ok,status:res.status,data:data||{}};
+      });
+    }).then(function(r){
+      clearTimeout(watchdog);
+      if(!r||!r.ok||!r.data||!r.data.result){
+        throw new Error(aiVisionErrorCode(r));
+      }
+      aiFinishVision(bubble,item,body,r.data.result,imageName,imageSize);
+    }).catch(function(err){
+      clearTimeout(watchdog);
+      var message=aiVisionErrorMessage(err);
+      if(item&&item.parentNode)item.parentNode.removeChild(item);
+      aiAddBubble('error',message);
+      aiResetComposer();
+      aiSetStatus(message);
+    });
+  }
+
+  function aiVisionInit(){
+    var attachBtn=document.getElementById('aiAttachBtn');
+    var cameraBtn=document.getElementById('aiCameraBtn');
+    var fileInput=document.getElementById('aiImageInput');
+    var camInput=document.getElementById('aiCameraInput');
+    var removeBtn=document.getElementById('aiAttachRemove');
+    if(attachBtn&&fileInput){
+      attachBtn.addEventListener('click',function(){
+        try{ fileInput.value=''; }catch(e){}
+        fileInput.click();
+      });
+    }
+    if(cameraBtn&&camInput){
+      cameraBtn.addEventListener('click',function(){
+        try{ camInput.value=''; }catch(e){}
+        camInput.click();
+      });
+    }
+    function onPick(e){
+      var f=e.target&&e.target.files&&e.target.files[0];
+      if(f)aiHandleImageFile(f);
+    }
+    if(fileInput)fileInput.addEventListener('change',onPick);
+    if(camInput)camInput.addEventListener('change',onPick);
+    if(removeBtn){
+      removeBtn.addEventListener('click',function(){
+        aiClearImageAttachment();
+        aiSetStatus('');
+      });
+    }
+    if(aiDock){
+      function hasFiles(e){
+        var dt=e.dataTransfer;
+        if(!dt)return false;
+        if(dt.files&&dt.files.length)return true;
+        var types=dt.types||[];
+        for(var i=0;i<types.length;i++){
+          if(types[i]==='Files')return true;
+        }
+        return false;
+      }
+      aiDock.addEventListener('dragenter',function(e){
+        if(!aiDockOpen||aiDock.classList.contains('ai-dock-locked'))return;
+        if(!hasFiles(e))return;
+        e.preventDefault();
+        aiDragDepth++;
+        aiShowDropOverlay(true);
+      });
+      aiDock.addEventListener('dragover',function(e){
+        if(!aiDockOpen||aiDock.classList.contains('ai-dock-locked'))return;
+        if(!hasFiles(e))return;
+        e.preventDefault();
+        try{ e.dataTransfer.dropEffect='copy'; }catch(err){}
+        aiShowDropOverlay(true);
+      });
+      aiDock.addEventListener('dragleave',function(e){
+        if(!hasFiles(e))return;
+        aiDragDepth=Math.max(0,aiDragDepth-1);
+        if(aiDragDepth===0)aiShowDropOverlay(false);
+      });
+      aiDock.addEventListener('drop',function(e){
+        if(!hasFiles(e))return;
+        e.preventDefault();
+        aiDragDepth=0;
+        aiShowDropOverlay(false);
+        if(!aiDockOpen||aiDock.classList.contains('ai-dock-locked'))return;
+        var f=null;
+        var dt=e.dataTransfer;
+        if(dt){
+          if(dt.files&&dt.files.length)f=dt.files[0];
+          else if(dt.items){
+            for(var i=0;i<dt.items.length;i++){
+              var it=dt.items[i];
+              if(it&&it.kind==='file'){ f=it.getAsFile(); if(f)break; }
+            }
+          }
+        }
+        if(f)aiHandleImageFile(f);
+      });
+    }
+    document.addEventListener('paste',function(e){
+      if(!aiDockOpen||!aiDock||aiDock.classList.contains('ai-dock-locked'))return;
+      var t=e.target;
+      var inDock=aiDock.contains(t)||(document.activeElement&&aiDock.contains(document.activeElement));
+      if(!inDock)return;
+      var cd=e.clipboardData;
+      if(!cd)return;
+      var file=null;
+      if(cd.items){
+        for(var i=0;i<cd.items.length;i++){
+          var it=cd.items[i];
+          if(it&&it.kind==='file'){
+            var f=it.getAsFile();
+            if(f){ file=f; break; }
+          }
+        }
+      }
+      if(!file&&cd.files&&cd.files.length)file=cd.files[0];
+      if(!file)return;
+      var type=aiInferImageType(file);
+      if(type&&AI_IMAGE_TYPES.indexOf(type)>=0){
+        e.preventDefault();
+        aiHandleImageFile(file);
+      }
+    });
+  }
+
+  /* ================================================================
      Vmi Window Manager · drag / resize / snap / remember layout
      ================================================================ */
   var AI_WIN_KEY_PREFIX='ving-vmi-window-v2-';
@@ -4399,6 +5188,8 @@
     aiHideSelToolbar();
     aiCloseCopyMenu();
     aiWinHideSnapPreview();
+    aiShowDropOverlay(false);
+    aiDragDepth=0;
     aiWinSave();
   }
 
@@ -4715,8 +5506,16 @@
       aiChatLog.querySelectorAll('.ai-msg-item-assistant').forEach(function(item){
         if(item.classList.contains('streaming'))return;
         var bubble=item.querySelector('.ai-msg');
-        if(bubble&&item._rawText!=null&&bubble._rawText!=null){
-          var body=bubble.querySelector('.ai-msg-body');
+        if(!bubble)return;
+        var body=bubble.querySelector('.ai-msg-body');
+        if(item._visionData){
+          if(body)aiRenderVisionCard(body,item._visionData,item._visionMeta||{});
+          var vs=aiVisionSummaryMarkdown(item._visionData,item._visionMeta||{});
+          item._rawText=vs;
+          bubble._rawText=vs;
+          return;
+        }
+        if(item._rawText!=null&&bubble._rawText!=null){
           if(body)body.innerHTML=aiRenderMarkdown(item._rawText);
         }
       });
@@ -4730,6 +5529,7 @@
     aiWinLoad();
     aiWinApplyLayout(false);
     aiRestoreDraft();
+    aiVisionInit();
 
     // Window controls
     var head=document.getElementById('aiDockHead');
